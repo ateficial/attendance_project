@@ -1,20 +1,35 @@
-FROM alpine:3.20
+FROM alpine:3.22 AS runtime
 
-RUN apk add --no-cache ca-certificates curl unzip
+RUN apk add --no-cache ca-certificates curl jq unzip
+COPY runtime.json /runtime.json
+ARG TARGETARCH
+RUN version="$(jq -er .version /runtime.json)" \
+    && asset="linux_${TARGETARCH}" \
+    && checksum="$(jq -er --arg asset "$asset" '.sha256[$asset]' /runtime.json)" \
+    && curl --fail --silent --show-error --location --retry 2 -o /tmp/pocketbase.zip \
+        "https://github.com/pocketbase/pocketbase/releases/download/v${version}/pocketbase_${version}_${asset}.zip" \
+    && printf '%s  %s\n' "$checksum" /tmp/pocketbase.zip | sha256sum -c \
+    && mkdir /out \
+    && unzip -j /tmp/pocketbase.zip pocketbase -d /out \
+    && chmod 0755 /out/pocketbase
+
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates
 
 WORKDIR /app
 
-ARG PB_VERSION=0.25.9
-RUN curl -fsSL -o /tmp/pocketbase.zip "https://github.com/pocketbase/pocketbase/releases/download/v${PB_VERSION}/pocketbase_${PB_VERSION}_linux_amd64.zip" \
-    && unzip /tmp/pocketbase.zip -d /app \
-    && rm /tmp/pocketbase.zip \
-    && chmod +x /app/pocketbase
+COPY --from=runtime /out/pocketbase /app/pocketbase
 
 COPY pb_hooks /app/pb_hooks
 COPY pb_migrations /app/pb_migrations
-COPY pb_schema.json /app/pb_schema.json
+COPY container-start.sh /app/container-start.sh
+RUN sed -i 's/\r$//' /app/container-start.sh
+
+ARG ATTENDANCE_RELEASE=local
+ENV ATTENDANCE_RELEASE=$ATTENDANCE_RELEASE
+LABEL org.opencontainers.image.revision=$ATTENDANCE_RELEASE
 
 EXPOSE 8090
 
-# Uses ephemeral filesystem by default. Mount a Fly volume to /pb_data for persistence.
-CMD ["/app/pocketbase", "serve", "--http=0.0.0.0:8090", "--dir=/pb_data", "--hooksDir=/app/pb_hooks", "--migrationsDir=/app/pb_migrations"]
+ENTRYPOINT ["/bin/sh", "/app/container-start.sh"]
+CMD ["serve", "--dev=false", "--http=[::]:8090", "--dir=/pb_data", "--hooksDir=/app/pb_hooks", "--migrationsDir=/app/pb_migrations"]

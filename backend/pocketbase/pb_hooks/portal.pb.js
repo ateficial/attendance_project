@@ -8,23 +8,7 @@ routerAdd("GET", "/api/custom/professor/courses", (c) => {
         return String(raw || "");
     });
 
-    const portalClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            return null;
-        }
-    });
-
-    const claims = portalClaims(["professor", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["professor", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -67,7 +51,7 @@ routerAdd("GET", "/api/custom/professor/courses", (c) => {
 
             const sessions = $app.findRecordsByFilter(
                 "sessions",
-                "professor_id = {:professorId}",
+                "professor_id = {:professorId} && status = 'Closed'",
                 "-start_time",
                 0,
                 0,
@@ -79,9 +63,9 @@ routerAdd("GET", "/api/custom/professor/courses", (c) => {
             for (const sess of sessions) {
                 const schedule = $app.findRecordById("schedules", sess.getString("schedule_id"));
                 if (schedule.getString("subject_id") !== subjectId) continue;
-                total += 1;
-                const denominator = Math.max(1, sess.getInt("total_students"));
-                attended += Math.round((sess.getInt("present_count") / denominator) * 100);
+                const present = sess.getInt("present_count");
+                total += present + sess.getInt("absent_count");
+                attended += present;
             }
 
             results.push({
@@ -92,7 +76,7 @@ routerAdd("GET", "/api/custom/professor/courses", (c) => {
                 level: subject.getInt("level"),
                 credit_hours: subject.getInt("credit_hours"),
                 groups_count: groups.length,
-                attendance_percentage: total > 0 ? Math.round(attended / total) : 0
+                attendance_percentage: total > 0 ? Math.round(attended * 100 / total) : 0
             });
         } catch (e) {
             // Skip broken relation rows.
@@ -115,23 +99,7 @@ routerAdd("GET", "/api/custom/professor/sessions", (c) => {
         return String(raw || "");
     });
 
-    const portalClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            return null;
-        }
-    });
-
-    const claims = portalClaims(["professor", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["professor", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -206,23 +174,7 @@ routerAdd("GET", "/api/custom/professor/recent-attendance", (c) => {
         return String(raw || "");
     });
 
-    const portalClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            return null;
-        }
-    });
-
-    const claims = portalClaims(["professor", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["professor", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -278,7 +230,7 @@ routerAdd("GET", "/api/custom/professor/recent-attendance", (c) => {
             student: student
                 ? {
                     id: student.getString("id"),
-                    national_id: student.getString("national_id"),
+                    student_id_number: student.getString("student_id_number"),
                     name_en: student.getString("name_en"),
                     name_ar: student.getString("name_ar")
                 }
@@ -310,23 +262,7 @@ routerAdd("GET", "/api/custom/student/history", (c) => {
         return String(raw || "");
     });
 
-    const portalClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            return null;
-        }
-    });
-
-    const claims = portalClaims(["student", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["student", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -384,23 +320,7 @@ routerAdd("GET", "/api/custom/student/courses", (c) => {
         return String(raw || "");
     });
 
-    const portalClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            return null;
-        }
-    });
-
-    const claims = portalClaims(["student", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["student", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -443,7 +363,7 @@ routerAdd("GET", "/api/custom/student/courses", (c) => {
             const subject = $app.findRecordById("subjects", subjectId);
             const rows = $app.findRecordsByFilter(
                 "attendance_records",
-                "student_id = {:studentId} && subject_id = {:subjectId}",
+                "student_id = {:studentId} && subject_id = {:subjectId} && session_id.status = 'Closed'",
                 "",
                 0,
                 0,
@@ -451,12 +371,13 @@ routerAdd("GET", "/api/custom/student/courses", (c) => {
             );
 
             let attended = 0;
+            let total = 0;
             for (const row of rows) {
                 const status = row.getString("status");
                 if (status === "Present" || status === "Late") attended++;
+                if (status === "Present" || status === "Late" || status === "Absent") total++;
             }
 
-            const total = rows.length;
             results.push({
                 id: subject.getString("id"),
                 code: subject.getString("code"),
@@ -481,39 +402,7 @@ routerAdd("GET", "/api/custom/student/courses", (c) => {
 });
 
 routerAdd("GET", "/api/custom/admin/overview", (c) => {
-    const portalClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
-    const claims = portalClaims(["admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -547,7 +436,6 @@ routerAdd("GET", "/api/custom/admin/overview", (c) => {
     });
 });
 
-const PORTAL_V2_JWT_SECRET = "smart-attendance-jwt-v1";
 const PORTAL_V2_DAY_ORDER = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const PORTAL_V2_SLOT_MAP = {
     "1": { start: "09:00", end: "10:00" },
@@ -571,40 +459,6 @@ function portalV2Query(c, key) {
     const raw = info.query ? info.query[key] : "";
     if (Array.isArray(raw)) return String(raw[0] || "");
     return String(raw || "");
-}
-
-function portalV2Claims(c, allowedRoles) {
-    const info = c.requestInfo();
-    const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-    if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-    try {
-        const token = authHeader.slice(7).trim();
-        const claims = $security.parseJWT(token, PORTAL_V2_JWT_SECRET);
-        if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-        if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-        return claims;
-    } catch (e) {
-        try {
-            // Admins sign in via PocketBase superuser auth in the frontend.
-            // Accept superuser auth tokens as an admin identity fallback.
-            const token = authHeader.slice(7).trim();
-            const authRecord = $app.findAuthRecordByToken(token, "auth");
-            const collectionName = authRecord.collection().name;
-            if (collectionName !== "_superusers") return null;
-
-            const claims = {
-                sub: authRecord.getString("id"),
-                role: "admin",
-                type: "access",
-                email: authRecord.getString("email")
-            };
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (fallbackError) {
-            return null;
-        }
-    }
 }
 
 function portalV2ResolveSubjectCode(subject) {
@@ -932,6 +786,7 @@ function portalV2ExpandStudent(studentRecord) {
 }
 
 routerAdd("GET", "/api/custom/professor/schedule", (c) => {
+    const domain = require(__hooks + "/attendance-domain.js");
     const SLOT_MAP = {
         "1": { start: "09:00", end: "10:00" },
         "2": { start: "10:00", end: "11:00" },
@@ -950,38 +805,6 @@ routerAdd("GET", "/api/custom/professor/schedule", (c) => {
         return String(raw || "");
     });
 
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const normalizeSemester = ((semesterValue) => {
         const val = String(semesterValue || "").trim().toLowerCase();
         if (val === "spring") return "second";
@@ -993,19 +816,7 @@ routerAdd("GET", "/api/custom/professor/schedule", (c) => {
 
     const resolveSubjectCode = ((subject) => subject.getString("subject_code") || subject.getString("code"));
 
-    const currentSemester = (() => {
-        const now = new Date();
-        const month = now.getMonth() + 1;
-        return month >= 2 && month <= 8 ? "second" : "first";
-    });
-
-    const currentAcademicYear = (() => {
-        const now = new Date();
-        const month = now.getMonth() + 1;
-        const year = now.getFullYear();
-        const startYear = month >= 9 ? year : year - 1;
-        return String(startYear) + "-" + String(startYear + 1);
-    });
+    const term = domain.termAt(domain.localMidnight(Date.now()));
 
     const parseMinutes = ((timeValue) => {
         const value = String(timeValue || "");
@@ -1027,7 +838,7 @@ routerAdd("GET", "/api/custom/professor/schedule", (c) => {
         return "";
     });
 
-    const claims = resolveClaims(["professor", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["professor", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -1039,8 +850,8 @@ routerAdd("GET", "/api/custom/professor/schedule", (c) => {
         return c.json(400, { status: "error", code: "MISSING_PROFESSOR_ID", message: "professor_id is required" });
     }
 
-    const semester = String(queryValue("semester") || currentSemester()).toLowerCase();
-    const academicYear = String(queryValue("academic_year") || currentAcademicYear());
+    const semester = String(queryValue("semester") || term.semester).toLowerCase();
+    const academicYear = String(queryValue("academic_year") || term.academic_year);
 
     const schedules = $app.findRecordsByFilter(
         "schedules",
@@ -1054,7 +865,7 @@ routerAdd("GET", "/api/custom/professor/schedule", (c) => {
         const ay = String(schedule.getString("academic_year") || "");
         const semesterMatches = !semester || !sem || sem === semester;
         const yearMatches = !academicYear || !ay || ay === academicYear;
-        return semesterMatches && yearMatches;
+        return schedule.getBool("is_active") && semesterMatches && yearMatches;
     });
 
     const rows = [];
@@ -1094,43 +905,13 @@ routerAdd("GET", "/api/custom/professor/schedule", (c) => {
 });
 
 routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
+    const domain = require(__hooks + "/attendance-domain.js");
+    const scope = require(__hooks + "/portal-access.js");
     const queryValue = ((key) => {
         const info = c.requestInfo();
         const raw = info.query ? info.query[key] : "";
         if (Array.isArray(raw)) return String(raw[0] || "");
         return String(raw || "");
-    });
-
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
     });
 
     const resolveSubjectCode = ((subject) => subject.getString("subject_code") || subject.getString("code"));
@@ -1170,7 +951,7 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
         return ids;
     });
 
-    const computeDashboard = ((scheduleRows) => {
+    const computeDashboard = ((scheduleRows, owner) => {
         const subjectMap = {};
         const scheduleById = {};
         const uniqueStudentIds = new Set();
@@ -1210,12 +991,10 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
             }
         }
 
-        const today = new Date();
+        const today = domain.localMidnight(Date.now());
         const trendBucket = {};
         for (let i = 6; i >= 0; i--) {
-            const d = new Date(today);
-            d.setDate(today.getDate() - i);
-            const key = d.toISOString().slice(0, 10);
+            const key = new Date(today - i * domain.day).toISOString().slice(0, 10);
             trendBucket[key] = { attended: 0, total: 0 };
         }
 
@@ -1227,7 +1006,7 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
         for (const scheduleId of scheduleIds) {
             const rows = $app.findRecordsByFilter(
                 "sessions",
-                "schedule_id = {:sid}",
+                "schedule_id = {:sid} && status = 'Closed'",
                 "-start_time",
                 0,
                 0,
@@ -1241,7 +1020,7 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
 
         for (const session of sessions) {
             const schedule = scheduleById[session.getString("schedule_id")];
-            if (!schedule) continue;
+            if (!schedule || !scope.canReadSession(owner, session, schedule)) continue;
 
             const subjectId = schedule.getString("subject_id");
             if (subjectMap[subjectId]) {
@@ -1260,15 +1039,14 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
             let present = 0;
             let late = 0;
             let absent = 0;
-            let excused = 0;
 
             for (const rec of attendanceRows) {
                 const status = String(rec.getString("status") || "").toLowerCase();
+                if (!["present", "late", "absent"].includes(status)) continue;
                 const studentId = rec.getString("student_id");
                 if (status === "present") present += 1;
                 else if (status === "late") late += 1;
                 else if (status === "absent") absent += 1;
-                else excused += 1;
 
                 if (subjectMap[subjectId]) {
                     if (status === "present") subjectMap[subjectId].present_count += 1;
@@ -1294,12 +1072,12 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
             }
 
             attendanceNumerator += present + late;
-            attendanceDenominator += present + late + absent + excused;
+            attendanceDenominator += present + late + absent;
 
-            const sessionDate = String(session.getString("start_time") || "").slice(0, 10);
+            const sessionDate = domain.cairoDate(domain.timestamp(session.getString("start_time"))).toISOString().slice(0, 10);
             if (trendBucket[sessionDate]) {
                 trendBucket[sessionDate].attended += present + late;
-                trendBucket[sessionDate].total += present + late + absent + excused;
+                trendBucket[sessionDate].total += present + late + absent;
             }
         }
 
@@ -1360,7 +1138,7 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
             avg_attendance_rate: attendanceDenominator > 0
                 ? Number(((attendanceNumerator / attendanceDenominator) * 100).toFixed(2))
                 : 0,
-            total_sessions_held: sessions.length,
+            total_sessions_held: Object.values(subjectMap).reduce((total, subject) => total + subject.session_count, 0),
             total_absent_count: statusDistribution.absent,
             subjects_summary: subjectsSummary,
             recent_7_days_trend: recentTrend,
@@ -1369,7 +1147,7 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
         };
     });
 
-    const claims = resolveClaims(["professor", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["professor", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -1392,48 +1170,18 @@ routerAdd("GET", "/api/custom/professor/dashboard-stats", (c) => {
 
     return c.json(200, {
         status: "ok",
-        data: computeDashboard(schedules)
+        data: computeDashboard(schedules, { role: "professor", sub: professorId })
     });
 });
 
 routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
+    const domain = require(__hooks + "/attendance-domain.js");
+    const scope = require(__hooks + "/portal-access.js");
     const queryValue = ((key) => {
         const info = c.requestInfo();
         const raw = info.query ? info.query[key] : "";
         if (Array.isArray(raw)) return String(raw[0] || "");
         return String(raw || "");
-    });
-
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
     });
 
     const resolveSubjectCode = ((subject) => subject.getString("subject_code") || subject.getString("code"));
@@ -1473,7 +1221,7 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
         return ids;
     });
 
-    const computeDashboard = ((scheduleRows) => {
+    const computeDashboard = ((scheduleRows, owner) => {
         const subjectMap = {};
         const scheduleById = {};
         const uniqueStudentIds = new Set();
@@ -1513,12 +1261,10 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
             }
         }
 
-        const today = new Date();
+        const today = domain.localMidnight(Date.now());
         const trendBucket = {};
         for (let i = 6; i >= 0; i--) {
-            const d = new Date(today);
-            d.setDate(today.getDate() - i);
-            const key = d.toISOString().slice(0, 10);
+            const key = new Date(today - i * domain.day).toISOString().slice(0, 10);
             trendBucket[key] = { attended: 0, total: 0 };
         }
 
@@ -1530,7 +1276,7 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
         for (const scheduleId of scheduleIds) {
             const rows = $app.findRecordsByFilter(
                 "sessions",
-                "schedule_id = {:sid}",
+                "schedule_id = {:sid} && status = 'Closed'",
                 "-start_time",
                 0,
                 0,
@@ -1544,7 +1290,7 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
 
         for (const session of sessions) {
             const schedule = scheduleById[session.getString("schedule_id")];
-            if (!schedule) continue;
+            if (!schedule || !scope.canReadSession(owner, session, schedule)) continue;
 
             const subjectId = schedule.getString("subject_id");
             if (subjectMap[subjectId]) {
@@ -1563,15 +1309,14 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
             let present = 0;
             let late = 0;
             let absent = 0;
-            let excused = 0;
 
             for (const rec of attendanceRows) {
                 const status = String(rec.getString("status") || "").toLowerCase();
+                if (!["present", "late", "absent"].includes(status)) continue;
                 const studentId = rec.getString("student_id");
                 if (status === "present") present += 1;
                 else if (status === "late") late += 1;
                 else if (status === "absent") absent += 1;
-                else excused += 1;
 
                 if (subjectMap[subjectId]) {
                     if (status === "present") subjectMap[subjectId].present_count += 1;
@@ -1597,12 +1342,12 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
             }
 
             attendanceNumerator += present + late;
-            attendanceDenominator += present + late + absent + excused;
+            attendanceDenominator += present + late + absent;
 
-            const sessionDate = String(session.getString("start_time") || "").slice(0, 10);
+            const sessionDate = domain.cairoDate(domain.timestamp(session.getString("start_time"))).toISOString().slice(0, 10);
             if (trendBucket[sessionDate]) {
                 trendBucket[sessionDate].attended += present + late;
-                trendBucket[sessionDate].total += present + late + absent + excused;
+                trendBucket[sessionDate].total += present + late + absent;
             }
         }
 
@@ -1663,7 +1408,7 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
             avg_attendance_rate: attendanceDenominator > 0
                 ? Number(((attendanceNumerator / attendanceDenominator) * 100).toFixed(2))
                 : 0,
-            total_sessions_held: sessions.length,
+            total_sessions_held: Object.values(subjectMap).reduce((total, subject) => total + subject.session_count, 0),
             total_absent_count: statusDistribution.absent,
             subjects_summary: subjectsSummary,
             recent_7_days_trend: recentTrend,
@@ -1672,7 +1417,7 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
         };
     });
 
-    const claims = resolveClaims(["ta", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["ta", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -1698,11 +1443,12 @@ routerAdd("GET", "/api/custom/ta/dashboard-stats", (c) => {
 
     return c.json(200, {
         status: "ok",
-        data: computeDashboard(schedules)
+        data: computeDashboard(schedules, { role: "ta", sub: taId })
     });
 });
 
 routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
+    const domain = require(__hooks + "/attendance-domain.js");
     const queryValue = ((key) => {
         const info = c.requestInfo();
         const raw = info.query ? info.query[key] : "";
@@ -1710,41 +1456,9 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
         return String(raw || "");
     });
 
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const resolveSubjectCode = ((subject) => subject.getString("subject_code") || subject.getString("code"));
 
-    const claims = resolveClaims(["student", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["student", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -1763,12 +1477,11 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
         return c.json(404, { status: "error", code: "STUDENT_NOT_FOUND", message: "Student not found" });
     }
 
-    let enrolledSubjectIds = student.get("enrolled_subjects") || student.get("registered_courses") || [];
-    if (!Array.isArray(enrolledSubjectIds)) enrolledSubjectIds = [];
+    let enrolledSubjectIds = Array.from(new Set(domain.list(student.get("enrolled_subjects")).concat(domain.list(student.get("registered_courses")))));
 
     const attendanceRows = $app.findRecordsByFilter(
         "attendance_records",
-        "student_id = {:studentId}",
+        "student_id = {:studentId} && session_id.status = 'Closed'",
         "-check_in_time",
         0,
         0,
@@ -1820,7 +1533,7 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
         const total = stats.present + stats.absent + stats.late;
         const pct = total > 0 ? Number((((stats.present + stats.late) / total) * 100).toFixed(2)) : 0;
         let warningLevel = "critical";
-        if (pct >= 75) warningLevel = "ok";
+        if (!total || pct >= 75) warningLevel = "ok";
         else if (pct >= 60) warningLevel = "warning";
         else if (pct >= 50) warningLevel = "danger";
 
@@ -1841,8 +1554,9 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
     for (const row of attendanceRows) {
         const key = String(row.getString("check_in_time") || "").slice(0, 7);
         if (!key) continue;
-        if (!monthlyBucket[key]) monthlyBucket[key] = { attended: 0, total: 0 };
         const status = String(row.getString("status") || "").toLowerCase();
+        if (!["present", "late", "absent"].includes(status)) continue;
+        if (!monthlyBucket[key]) monthlyBucket[key] = { attended: 0, total: 0 };
         if (status === "present" || status === "late") monthlyBucket[key].attended += 1;
         monthlyBucket[key].total += 1;
     }
@@ -1882,7 +1596,7 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
     }
 
     let warningLevel = "critical";
-    if (overallPct >= 75) warningLevel = "ok";
+    if (!totalRecords || overallPct >= 75) warningLevel = "ok";
     else if (overallPct >= 60) warningLevel = "warning";
     else if (overallPct >= 50) warningLevel = "danger";
 
@@ -1907,506 +1621,33 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
 });
 
 routerAdd("GET", "/api/custom/admin/schedule", (c) => {
-    const DAY_ORDER = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
-    const SLOT_MAP = {
-        "1": { start: "09:00", end: "10:00" },
-        "2": { start: "10:00", end: "11:00" },
-        "3": { start: "11:00", end: "12:00" },
-        "4": { start: "12:00", end: "13:00" },
-        "5": { start: "13:00", end: "14:00" },
-        "6": { start: "14:00", end: "15:00" },
-        "7": { start: "15:00", end: "16:00" },
-        "8": { start: "16:00", end: "16:30" }
-    };
-
-    const queryValue = ((key) => {
-        const info = c.requestInfo();
-        const raw = info.query ? info.query[key] : "";
-        if (Array.isArray(raw)) return String(raw[0] || "");
-        return String(raw || "");
-    });
-
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
-    const normalizeSemester = ((semesterValue) => {
-        const val = String(semesterValue || "").trim().toLowerCase();
-        if (val === "spring") return "second";
-        if (val === "fall") return "first";
-        return val;
-    });
-
-    const normalizeDay = ((dayValue) => String(dayValue || "").trim().toLowerCase());
-
-    const resolveSubjectCode = ((subject) => subject.getString("subject_code") || subject.getString("code"));
-
-    const currentSemester = (() => {
-        const now = new Date();
-        const month = now.getMonth() + 1;
-        return month >= 2 && month <= 8 ? "second" : "first";
-    });
-
-    const currentAcademicYear = (() => {
-        const now = new Date();
-        const month = now.getMonth() + 1;
-        const year = now.getFullYear();
-        const startYear = month >= 9 ? year : year - 1;
-        return String(startYear) + "-" + String(startYear + 1);
-    });
-
-    const parseMinutes = ((timeValue) => {
-        const value = String(timeValue || "");
-        if (!value.includes(":")) return -1;
-        const parts = value.split(":");
-        const h = Number(parts[0]);
-        const m = Number(parts[1]);
-        if (Number.isNaN(h) || Number.isNaN(m)) return -1;
-        return (h * 60) + m;
-    });
-
-    const guessSlot = ((startTime) => {
-        const startMinutes = parseMinutes(startTime);
-        if (startMinutes < 0) return "";
-        for (const slotKey of Object.keys(SLOT_MAP)) {
-            const slotMinutes = parseMinutes(SLOT_MAP[slotKey].start);
-            if (slotMinutes === startMinutes) return slotKey;
-        }
-        return "";
-    });
-
-    const claims = resolveClaims(["admin"]);
-    if (!claims) {
-        return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
-    }
-
-    const level = String(queryValue("level") || "").trim();
-    const semester = String(queryValue("semester") || currentSemester()).toLowerCase();
-    const academicYear = String(queryValue("academic_year") || currentAcademicYear());
-
-    const allRows = $app.findRecordsByFilter("schedules", "id != ''", "", 0, 0);
-    const rows = allRows.filter((row) => {
-        const rowLevel = String(row.getString("level") || row.getInt("level") || "");
-        const rowSemester = normalizeSemester(row.getString("semester"));
-        const rowYear = String(row.getString("academic_year") || "");
-
-        const levelMatch = !level || rowLevel === level;
-        const semesterMatch = !semester || !rowSemester || rowSemester === semester;
-        const yearMatch = !academicYear || !rowYear || rowYear === academicYear;
-        return levelMatch && semesterMatch && yearMatch;
-    });
-
-    const grid = {};
-    for (const day of DAY_ORDER) {
-        grid[day] = {};
-        for (const slot of Object.keys(SLOT_MAP)) {
-            grid[day][slot] = [];
-        }
-    }
-
-    const entries = [];
-    for (const row of rows) {
-        let subject = null;
-        let professor = null;
-        let ta = null;
-        let room = null;
-        let group = null;
-
-        try { subject = $app.findRecordById("subjects", row.getString("subject_id")); } catch (e) { }
-        try {
-            const pid = row.getString("professor_id");
-            if (pid) professor = $app.findRecordById("professors", pid);
-        } catch (e) { }
-        try {
-            const tid = row.getString("ta_id");
-            if (tid) ta = $app.findRecordById("teaching_assistants", tid);
-        } catch (e) { }
-        try { room = $app.findRecordById("rooms", row.getString("room_id")); } catch (e) { }
-        try {
-            const gid = row.getString("group_id");
-            if (gid) group = $app.findRecordById("groups", gid);
-        } catch (e) { }
-
-        const day = normalizeDay(row.getString("day_of_week"));
-        const slot = row.getString("lecture_slot") || guessSlot(row.getString("start_time"));
-        const item = {
-            id: row.getString("id"),
-            day_of_week: day,
-            lecture_slot: slot,
-            level: row.getString("level") || row.getInt("level") || "",
-            semester: row.getString("semester") || "",
-            academic_year: row.getString("academic_year") || "",
-            subject_id: row.getString("subject_id"),
-            subject_code: subject ? resolveSubjectCode(subject) : "",
-            subject_name: subject ? (subject.getString("name_en") || subject.getString("name_ar")) : "",
-            session_type: String(row.getString("session_type") || "").toLowerCase(),
-            professor_id: row.getString("professor_id"),
-            professor_name: professor ? (professor.getString("name_en") || professor.getString("name_ar") || professor.getString("name")) : "",
-            ta_id: row.getString("ta_id"),
-            ta_name: ta ? (ta.getString("name") || ta.getString("name_en") || ta.getString("name_ar")) : "",
-            room_id: row.getString("room_id"),
-            room_name: room ? (room.getString("room_code") || room.getString("name") || room.getString("building")) : "",
-            group_id: row.getString("group_id"),
-            group_name: group ? group.getString("group_name") : "",
-            section_number: row.getString("section_number"),
-            start_time: row.getString("start_time"),
-            end_time: row.getString("end_time")
-        };
-
-        entries.push(item);
-        if (grid[day] && grid[day][slot]) {
-            grid[day][slot].push(item);
-        }
-    }
-
-    return c.json(200, {
-        status: "ok",
-        data: {
-            level: level,
-            semester: semester,
-            academic_year: academicYear,
-            grid: grid,
-            entries: entries
-        }
+    const routes = require(__hooks + "/attendance-routes.js");
+    return routes.run(c, () => {
+        const principal = routes.requireRole(c, ["admin"]);
+        const timetable = require(__hooks + "/timetable.js");
+        return routes.data(c, timetable.read($app, principal, c.requestInfo().query || {}, Date.now()));
     });
 });
 
 routerAdd("POST", "/api/custom/admin/schedule/save", (c) => {
-    const SLOT_MAP = {
-        "1": { start: "09:00", end: "10:00" },
-        "2": { start: "10:00", end: "11:00" },
-        "3": { start: "11:00", end: "12:00" },
-        "4": { start: "12:00", end: "13:00" },
-        "5": { start: "13:00", end: "14:00" },
-        "6": { start: "14:00", end: "15:00" },
-        "7": { start: "15:00", end: "16:00" },
-        "8": { start: "16:00", end: "16:30" }
-    };
-
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
-    const requestData = (() => {
-        const info = c.requestInfo();
-        if (info.body && Object.keys(info.body).length > 0) return info.body;
-        return info.data || {};
-    });
-
-    const normalizeSemester = ((semesterValue) => {
-        const val = String(semesterValue || "").trim().toLowerCase();
-        if (val === "spring") return "second";
-        if (val === "fall") return "first";
-        return val;
-    });
-
-    const currentSemester = (() => {
-        const now = new Date();
-        const month = now.getMonth() + 1;
-        return month >= 2 && month <= 8 ? "second" : "first";
-    });
-
-    const currentAcademicYear = (() => {
-        const now = new Date();
-        const month = now.getMonth() + 1;
-        const year = now.getFullYear();
-        const startYear = month >= 9 ? year : year - 1;
-        return String(startYear) + "-" + String(startYear + 1);
-    });
-
-    const claims = resolveClaims(["admin"]);
-    if (!claims) {
-        return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
-    }
-
-    const data = requestData;
-    const entries = Array.isArray(data.entries) ? data.entries : [];
-    if (entries.length === 0) {
-        return c.json(400, { status: "error", code: "INVALID_PAYLOAD", message: "entries array is required" });
-    }
-
-    const level = String(entries[0].level || "").trim();
-    const semester = String(entries[0].semester || currentSemester()).toLowerCase();
-    const academicYear = String(entries[0].academic_year || currentAcademicYear());
-
-    const existingRows = $app.findRecordsByFilter("schedules", "id != ''", "", 0, 0);
-    for (const row of existingRows) {
-        const rowLevel = String(row.getString("level") || row.getInt("level") || "");
-        const rowSemester = normalizeSemester(row.getString("semester"));
-        const rowYear = String(row.getString("academic_year") || "");
-        if (rowLevel === level && rowSemester === semester && rowYear === academicYear) {
-            $app.delete(row);
-        }
-    }
-
-    const schedulesCollection = $app.findCollectionByNameOrId("schedules");
-    const createdIds = [];
-
-    for (const entry of entries) {
-        const row = new Record(schedulesCollection);
-        row.set("subject_id", String(entry.subject_id || ""));
-        row.set("professor_id", entry.professor_id ? String(entry.professor_id) : "");
-        row.set("ta_id", entry.ta_id ? String(entry.ta_id) : "");
-        row.set("room_id", String(entry.room_id || ""));
-        row.set("group_id", entry.group_id ? String(entry.group_id) : "");
-        row.set("day_of_week", String(entry.day_of_week || "").toLowerCase());
-        row.set("lecture_slot", String(entry.lecture_slot || ""));
-
-        const slotRange = SLOT_MAP[String(entry.lecture_slot || "")];
-        row.set("start_time", String(entry.start_time || (slotRange ? slotRange.start : "")));
-        row.set("end_time", String(entry.end_time || (slotRange ? slotRange.end : "")));
-        row.set("session_type", String(entry.session_type || "lecture").toLowerCase());
-        row.set("level", String(entry.level || level));
-        row.set("section_number", String(entry.section_number || ""));
-        row.set("semester", String(entry.semester || semester).toLowerCase());
-        row.set("academic_year", String(entry.academic_year || academicYear));
-        row.set("is_active", false);
-        $app.save(row);
-        createdIds.push(row.getString("id"));
-    }
-
-    let version = null;
-    try {
-        const versionsCollection = $app.findCollectionByNameOrId("schedule_versions");
-        version = new Record(versionsCollection);
-        version.set("label", "Semester " + semester + " " + academicYear + " v" + String(Date.now()));
-        version.set("level", level);
-        version.set("is_active", false);
-        version.set("snapshot_json", entries);
-
-        try {
-            const superuser = $app.findRecordById("_superusers", claims.sub);
-            version.set("published_by", superuser.getString("id"));
-        } catch (e) {
-            // optional relation
-        }
-
-        $app.save(version);
-    } catch (e) {
-        // schedule versions may not exist yet; do not fail schedule save
-    }
-
-    return c.json(200, {
-        status: "ok",
-        message: "Schedule draft saved",
-        data: {
-            level: level,
-            semester: semester,
-            academic_year: academicYear,
-            created_count: createdIds.length,
-            created_ids: createdIds,
-            version_id: version ? version.getString("id") : ""
-        }
+    const routes = require(__hooks + "/attendance-routes.js");
+    return routes.run(c, () => {
+        const principal = routes.requireRole(c, ["admin"]);
+        const timetable = require(__hooks + "/timetable.js");
+        return routes.data(c, timetable.saveDraft($app, principal, c.requestInfo().body || {}));
     });
 });
 
 routerAdd("POST", "/api/custom/admin/schedule/publish", (c) => {
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
-    const requestData = (() => {
-        const info = c.requestInfo();
-        if (info.body && Object.keys(info.body).length > 0) return info.body;
-        return info.data || {};
-    });
-
-    const normalizeSemester = ((semesterValue) => {
-        const val = String(semesterValue || "").trim().toLowerCase();
-        if (val === "spring") return "second";
-        if (val === "fall") return "first";
-        return val;
-    });
-
-    const claims = resolveClaims(["admin"]);
-    if (!claims) {
-        return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
-    }
-
-    const data = requestData;
-    const versionId = String(data.version_id || "").trim();
-    if (!versionId) {
-        return c.json(400, { status: "error", code: "MISSING_VERSION_ID", message: "version_id is required" });
-    }
-
-    let version;
-    try {
-        version = $app.findRecordById("schedule_versions", versionId);
-    } catch (e) {
-        return c.json(404, { status: "error", code: "VERSION_NOT_FOUND", message: "Schedule version not found" });
-    }
-
-    const targetLevel = String(version.getString("level") || "");
-    const allVersions = $app.findRecordsByFilter(
-        "schedule_versions",
-        "level = {:level}",
-        "",
-        0,
-        0,
-        { level: targetLevel }
-    );
-
-    for (const row of allVersions) {
-        row.set("is_active", row.getString("id") === versionId);
-        if (row.getString("id") === versionId) {
-            row.set("published_at", new Date().toISOString());
-            try {
-                const superuser = $app.findRecordById("_superusers", claims.sub);
-                row.set("published_by", superuser.getString("id"));
-            } catch (e) {
-                // optional relation
-            }
-        }
-        $app.save(row);
-    }
-
-    let publishedSemester = "";
-    let publishedYear = "";
-    const snapshot = version.get("snapshot_json");
-    if (Array.isArray(snapshot) && snapshot.length > 0) {
-        publishedSemester = String(snapshot[0].semester || "").toLowerCase();
-        publishedYear = String(snapshot[0].academic_year || "");
-    }
-
-    const allSchedules = $app.findRecordsByFilter("schedules", "id != ''", "", 0, 0);
-    for (const row of allSchedules) {
-        const rowLevel = String(row.getString("level") || row.getInt("level") || "");
-        if (rowLevel !== targetLevel) continue;
-
-        const rowSemester = normalizeSemester(row.getString("semester"));
-        const rowYear = String(row.getString("academic_year") || "");
-        const isTarget = (!publishedSemester || rowSemester === publishedSemester) && (!publishedYear || rowYear === publishedYear);
-        row.set("is_active", isTarget);
-        $app.save(row);
-    }
-
-    return c.json(200, {
-        status: "ok",
-        message: "Schedule version published",
-        data: {
-            version_id: versionId,
-            level: targetLevel
-        }
+    const routes = require(__hooks + "/attendance-routes.js");
+    return routes.run(c, () => {
+        const principal = routes.requireRole(c, ["admin"]);
+        const timetable = require(__hooks + "/timetable.js");
+        return routes.data(c, timetable.publish($app, principal, c.requestInfo().body?.version_id));
     });
 });
 
 routerAdd("GET", "/api/custom/admin/students", (c) => {
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const queryValue = ((key) => {
         const info = c.requestInfo();
         const raw = info.query ? info.query[key] : "";
@@ -2457,7 +1698,7 @@ routerAdd("GET", "/api/custom/admin/students", (c) => {
         };
     });
 
-    const claims = resolveClaims(["admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -2510,7 +1751,7 @@ routerAdd("GET", "/api/custom/admin/students", (c) => {
             level: student.getString("level") || student.getInt("level") || student.getInt("level_semester"),
             group_id: student.getString("group_id"),
             status: student.getString("status") || student.getString("enrollment_status"),
-            rfid_card_id: student.getString("rfid_card_id") || student.getString("rfid_uid"),
+            rfid_card_id: student.getString("rfid_card_id"),
             rfid_status: student.getString("rfid_status"),
             absence_percentage: student.getFloat("absence_percentage") || student.getFloat("attendance_percentage"),
             expand: expandStudent(student)
@@ -2530,38 +1771,6 @@ routerAdd("GET", "/api/custom/admin/students", (c) => {
 });
 
 routerAdd("PATCH", "/api/custom/admin/student/{id}", (c) => {
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const requestData = (() => {
         const info = c.requestInfo();
         if (info.body && Object.keys(info.body).length > 0) return info.body;
@@ -2611,7 +1820,7 @@ routerAdd("PATCH", "/api/custom/admin/student/{id}", (c) => {
         };
     });
 
-    const claims = resolveClaims(["admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -2628,7 +1837,7 @@ routerAdd("PATCH", "/api/custom/admin/student/{id}", (c) => {
         return c.json(404, { status: "error", code: "STUDENT_NOT_FOUND", message: "Student not found" });
     }
 
-    const body = requestData;
+    const body = requestData();
     const targetLevel = body.level !== undefined
         ? String(body.level)
         : String(student.getString("level") || student.getInt("level") || student.getInt("level_semester") || "");
@@ -2657,8 +1866,27 @@ routerAdd("PATCH", "/api/custom/admin/student/{id}", (c) => {
 
     if (body.level !== undefined) student.set("level", String(body.level));
     if (body.group_id !== undefined) student.set("group_id", body.group_id ? String(body.group_id) : "");
-    if (body.rfid_card_id !== undefined) student.set("rfid_card_id", String(body.rfid_card_id || ""));
-    if (body.rfid_status !== undefined) student.set("rfid_status", String(body.rfid_status || ""));
+    if (body.rfid_card_id !== undefined) {
+        const domain = require(__hooks + "/attendance-domain.js");
+        const card = domain.uid(body.rfid_card_id);
+        if (!card && body.rfid_card_id !== "") {
+            return c.json(400, { status: "error", code: "INVALID_CARD_UID", message: "Enter a valid 4, 7 or 10 byte RFID UID" });
+        }
+        if (card && $app.findRecordsByFilter(
+            "students", "rfid_card_id = {:card} && id != {:id}", "", 1, 0, { card, id: student.id }
+        ).length) {
+            return c.json(409, { status: "error", code: "CARD_ALREADY_ASSIGNED", message: "This card is assigned to another student" });
+        }
+        student.set("rfid_card_id", card);
+        if (!card) student.set("rfid_status", "inactive");
+    }
+    if (body.rfid_status !== undefined) {
+        if (!["active", "inactive", "lost"].includes(body.rfid_status) ||
+            (body.rfid_status === "active" && !student.getString("rfid_card_id"))) {
+            return c.json(400, { status: "error", code: "INVALID_CARD_STATUS", message: "An active card needs a valid UID" });
+        }
+        student.set("rfid_status", body.rfid_status);
+    }
 
     if (body.status !== undefined) {
         const statusValue = String(body.status || "").toLowerCase();
@@ -2684,7 +1912,7 @@ routerAdd("PATCH", "/api/custom/admin/student/{id}", (c) => {
             level: student.getString("level") || student.getInt("level") || student.getInt("level_semester"),
             group_id: student.getString("group_id"),
             status: student.getString("status") || student.getString("enrollment_status"),
-            rfid_card_id: student.getString("rfid_card_id") || student.getString("rfid_uid"),
+            rfid_card_id: student.getString("rfid_card_id"),
             rfid_status: student.getString("rfid_status"),
             expand: expandStudent(student)
         }
@@ -2692,41 +1920,9 @@ routerAdd("PATCH", "/api/custom/admin/student/{id}", (c) => {
 });
 
 routerAdd("GET", "/api/custom/admin/teaching-assistants", (c) => {
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const resolveSubjectCode = ((subject) => subject.getString("subject_code") || subject.getString("code"));
 
-    const claims = resolveClaims(["admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -2797,61 +1993,28 @@ routerAdd("GET", "/api/custom/admin/teaching-assistants", (c) => {
 });
 
 routerAdd("POST", "/api/custom/admin/teaching-assistants", (c) => {
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const requestData = (() => {
         const info = c.requestInfo();
         if (info.body && Object.keys(info.body).length > 0) return info.body;
         return info.data || {};
     });
 
-    const claims = resolveClaims(["admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
 
-    const body = requestData;
+    const body = requestData();
     const name = String(body.name || "").trim();
     const email = String(body.email || "").trim().toLowerCase();
-    const password = String(body.password || "");
     const assignedSubjects = Array.isArray(body.assigned_subjects) ? body.assigned_subjects : [];
     const assignedGroups = Array.isArray(body.assigned_groups) ? body.assigned_groups : [];
 
-    if (!name || !email || !password || assignedSubjects.length === 0) {
+    if (!name || !email || assignedSubjects.length === 0) {
         return c.json(400, {
             status: "error",
             code: "INVALID_PAYLOAD",
-            message: "name, email, password, and assigned_subjects are required"
+            message: "name, email, and assigned_subjects are required"
         });
     }
 
@@ -2860,7 +2023,6 @@ routerAdd("POST", "/api/custom/admin/teaching-assistants", (c) => {
     ta.set("name", name);
     ta.set("name_ar", String(body.name_ar || ""));
     ta.set("email", email);
-    ta.set("password_hash", $security.sha256(email + "::" + password));
     ta.set("employee_id", String(body.employee_id || ""));
     ta.set("assigned_subjects", assignedSubjects);
     ta.set("assigned_groups", assignedGroups);
@@ -2884,45 +2046,13 @@ routerAdd("POST", "/api/custom/admin/teaching-assistants", (c) => {
 });
 
 routerAdd("PATCH", "/api/custom/admin/teaching-assistants/{id}", (c) => {
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const requestData = (() => {
         const info = c.requestInfo();
         if (info.body && Object.keys(info.body).length > 0) return info.body;
         return info.data || {};
     });
 
-    const claims = resolveClaims(["admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -2939,7 +2069,7 @@ routerAdd("PATCH", "/api/custom/admin/teaching-assistants/{id}", (c) => {
         return c.json(404, { status: "error", code: "TA_NOT_FOUND", message: "Teaching assistant not found" });
     }
 
-    const body = requestData;
+    const body = requestData();
     if (body.name !== undefined) ta.set("name", String(body.name || ""));
     if (body.name_ar !== undefined) ta.set("name_ar", String(body.name_ar || ""));
     if (body.email !== undefined) ta.set("email", String(body.email || "").trim().toLowerCase());
@@ -2950,10 +2080,6 @@ routerAdd("PATCH", "/api/custom/admin/teaching-assistants/{id}", (c) => {
     if (Array.isArray(body.assigned_subjects)) ta.set("assigned_subjects", body.assigned_subjects);
     if (Array.isArray(body.assigned_groups)) ta.set("assigned_groups", body.assigned_groups);
 
-    if (body.password !== undefined) {
-        const email = String(ta.getString("email") || "").toLowerCase();
-        ta.set("password_hash", $security.sha256(email + "::" + String(body.password || "")));
-    }
 
     $app.save(ta);
 
@@ -2973,39 +2099,7 @@ routerAdd("PATCH", "/api/custom/admin/teaching-assistants/{id}", (c) => {
 });
 
 routerAdd("DELETE", "/api/custom/admin/teaching-assistants/{id}", (c) => {
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
-    const claims = resolveClaims(["admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -3037,41 +2131,10 @@ routerAdd("GET", "/api/custom/attendance/export", (c) => {
         return String(raw || "");
     });
 
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const resolveSubjectCode = ((subject) => subject.getString("subject_code") || subject.getString("code"));
 
-    const claims = resolveClaims(["professor", "ta", "admin"]);
+    const auth = require(__hooks + "/portal-access.js");
+    const claims = auth.claims(c, ["professor", "ta", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -3090,6 +2153,14 @@ routerAdd("GET", "/api/custom/attendance/export", (c) => {
         return c.json(404, { status: "error", code: "SESSION_NOT_FOUND", message: "Session not found" });
     }
 
+    if (!auth.canReadSession(claims, session, schedule)) {
+        return c.json(403, { status: "error", code: "FORBIDDEN", message: "Session is outside your assignment" });
+    }
+
+    if (session.getString("status") !== "Closed") {
+        return c.json(409, { status: "error", code: "REPORT_PENDING", message: "The attendance report is ready once the session closes" });
+    }
+    const domain = require(__hooks + "/attendance-domain.js");
     let subject = null;
     let professor = null;
     let ta = null;
@@ -3120,7 +2191,7 @@ routerAdd("GET", "/api/custom/attendance/export", (c) => {
             student_id: row.getString("student_id"),
             student_name: student ? (student.getString("name_en") || student.getString("name_ar")) : "",
             student_name_ar: student ? student.getString("name_ar") : "",
-            student_id_number: student ? (student.getString("student_id_number") || student.getString("national_id")) : "",
+            student_id_number: student ? student.getString("student_id_number") : "",
             status: row.getString("status"),
             check_in_time: row.getString("check_in_time")
         };
@@ -3130,7 +2201,7 @@ routerAdd("GET", "/api/custom/attendance/export", (c) => {
         status: "ok",
         data: {
             session_id: sessionId,
-            date: String(session.getString("start_time") || "").slice(0, 10),
+            date: domain.localDateLabel(session.getString("start_time")),
             subject: {
                 id: subject ? subject.getString("id") : schedule.getString("subject_id"),
                 name: subject ? (subject.getString("name_en") || subject.getString("name_ar")) : "",
@@ -3154,41 +2225,10 @@ routerAdd("GET", "/api/custom/attendance/subject-export", (c) => {
         return String(raw || "");
     });
 
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const resolveSubjectCode = ((subject) => subject.getString("subject_code") || subject.getString("code"));
 
-    const claims = resolveClaims(["professor", "ta", "admin"]);
+    const auth = require(__hooks + "/portal-access.js");
+    const claims = auth.claims(c, ["professor", "ta", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -3208,31 +2248,17 @@ routerAdd("GET", "/api/custom/attendance/subject-export", (c) => {
         return c.json(404, { status: "error", code: "SUBJECT_NOT_FOUND", message: "Subject not found" });
     }
 
-    const schedules = $app.findRecordsByFilter(
-        "schedules",
-        "subject_id = {:sid}",
-        "",
-        0,
-        0,
-        { sid: subjectId }
-    );
+    const schedules = auth.schedulesForSubject($app, claims, subjectId);
+    if (!schedules.length && claims.role !== "admin") {
+        return c.json(403, { status: "error", code: "FORBIDDEN", message: "Subject is outside your assignment" });
+    }
 
     const groupedSessions = [];
+    const domain = require(__hooks + "/attendance-domain.js");
     for (const schedule of schedules) {
-        let sessionFilter = "schedule_id = {:scheduleId}";
-        const params = { scheduleId: schedule.getString("id") };
-
-        if (dateFrom) {
-            sessionFilter += " && start_time >= {:dateFrom}";
-            params.dateFrom = dateFrom;
-        }
-        if (dateTo) {
-            sessionFilter += " && start_time <= {:dateTo}";
-            params.dateTo = dateTo;
-        }
-
-        const sessions = $app.findRecordsByFilter("sessions", sessionFilter, "start_time", 0, 0, params);
+        const sessions = domain.closedSessions($app, schedule.id, dateFrom, dateTo);
         for (const session of sessions) {
+            if (!auth.canReadSession(claims, session, schedule)) continue;
             const attendanceRows = $app.findRecordsByFilter(
                 "attendance_records",
                 "session_id = {:sessionId}",
@@ -3249,7 +2275,7 @@ routerAdd("GET", "/api/custom/attendance/subject-export", (c) => {
                     attendance_id: row.getString("id"),
                     student_id: row.getString("student_id"),
                     student_name: student ? (student.getString("name_en") || student.getString("name_ar")) : "",
-                    student_id_number: student ? (student.getString("student_id_number") || student.getString("national_id")) : "",
+                    student_id_number: student ? student.getString("student_id_number") : "",
                     status: row.getString("status"),
                     check_in_time: row.getString("check_in_time")
                 };
@@ -3268,7 +2294,7 @@ routerAdd("GET", "/api/custom/attendance/subject-export", (c) => {
 
             groupedSessions.push({
                 session_id: session.getString("id"),
-                date: String(session.getString("start_time") || "").slice(0, 10),
+                date: domain.localDateLabel(session.getString("start_time")),
                 start_time: session.getString("start_time"),
                 end_time: session.getString("end_time"),
                 session_type: schedule.getString("session_type") || "",
@@ -3296,6 +2322,3 @@ routerAdd("GET", "/api/custom/attendance/subject-export", (c) => {
         }
     });
 });
-
-
-

@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef, useState } from 'react';
+import { forwardRef } from 'react';
 import { cn } from '../../lib/cn';
 
 const VARIANT_CLASSES = {
@@ -38,52 +38,28 @@ const Button = forwardRef(function Button(
   },
   forwardedRef,
 ) {
-  const innerRef = useRef(null);
-  const [lockedWidth, setLockedWidth] = useState(undefined);
-
-  useEffect(() => {
-    if (loading && innerRef.current) {
-      setLockedWidth(innerRef.current.getBoundingClientRect().width);
-      return;
-    }
-    setLockedWidth(undefined);
-  }, [loading, children, leftIcon, rightIcon]);
-
   return (
     <button
-      ref={(node) => {
-        innerRef.current = node;
-        if (typeof forwardedRef === 'function') {
-          forwardedRef(node);
-        } else if (forwardedRef) {
-          forwardedRef.current = node;
-        }
-      }}
+      ref={forwardedRef}
       type={type}
       disabled={disabled || loading}
+      aria-busy={loading || undefined}
       className={cn(
-        'button-press inline-flex items-center justify-center gap-2 rounded-[var(--radius-md)] font-medium transition-all duration-150 ease-[var(--ease-smooth)]',
-        'focus-visible:outline-none',
+        'relative inline-flex items-center justify-center gap-2 rounded-[var(--radius-md)] font-semibold transition-colors duration-150',
         VARIANT_CLASSES[variant] || VARIANT_CLASSES.primary,
         SIZE_CLASSES[size] || SIZE_CLASSES.md,
         fullWidth && 'w-full',
         (disabled || loading) && 'cursor-not-allowed opacity-65',
         className,
       )}
-      style={lockedWidth ? { width: `${lockedWidth}px` } : undefined}
       {...rest}
     >
-      {loading ? (
-        <span className="inline-flex items-center justify-center" aria-hidden="true">
-          <Spinner />
-        </span>
-      ) : (
-        <>
-          {leftIcon ? <span className="inline-flex items-center" aria-hidden="true">{leftIcon}</span> : null}
-          <span>{children}</span>
-          {rightIcon ? <span className="inline-flex items-center" aria-hidden="true">{rightIcon}</span> : null}
-        </>
-      )}
+      <span className={cn('inline-flex items-center gap-2', loading && 'opacity-0')}>
+        {leftIcon && <span aria-hidden="true">{leftIcon}</span>}
+        <span>{children}</span>
+        {rightIcon && <span aria-hidden="true">{rightIcon}</span>}
+      </span>
+      {loading && <span className="absolute" aria-hidden="true"><Spinner /></span>}
     </button>
   );
 });

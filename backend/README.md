@@ -1,126 +1,65 @@
-# 🗄️ PocketBase Backend — Smart Attendance System
+# PocketBase backend
 
-## Quick Start
+## Start a local instance
 
-```powershell
-cd backend\pocketbase
-.\setup.ps1
-```
+From the repository root in PowerShell:
 
-This will:
-1. Download PocketBase v0.25.9 for Windows
-2. Verify the directory structure
-3. Start the server with hooks enabled
+    Set-Location backend/pocketbase
+    .\setup.ps1
 
-## Manual Setup
+The script installs the checksum-pinned PocketBase 0.40.6 runtime using Python 3.11 or newer, starts it on loopback, and applies the tracked migrations. The schema JSON files are historical fixtures. Use the migrations for new installations and rehearsals of upgrades.
 
-If the script doesn't work, do these steps manually:
+When starting the executable directly, run from the backend/pocketbase directory so PocketBase can resolve migration modules:
 
-### 1. Download PocketBase
-- Go to [pocketbase.io/docs](https://pocketbase.io/docs/)
-- Download the Windows build
-- Extract `pocketbase.exe` into this folder
+    python ../../ops/install_runtime.py
+    .\.runtime\pocketbase.exe serve --http=127.0.0.1:8090 --hooksDir=pb_hooks --migrationsDir=pb_migrations
 
-### 2. Start PocketBase
-```powershell
-.\pocketbase.exe serve --http="0.0.0.0:8090" --hooksDir=pb_hooks --migrationsDir=pb_migrations
-```
+Open the first-run administrator URL printed by PocketBase and create an individual local superuser. The API exposes GET /api/health for liveness and GET /api/ready for readiness. Start the frontend with npm ci and npm run dev in the frontend directory.
 
-### 3. Create Admin Account
-- Local machine: http://127.0.0.1:8090/_/
-- Other devices on the same Wi-Fi: http://YOUR_PC_LAN_IP:8090/_/
-- Create your admin account
+Back up an existing database before an upgrade. Rehearse the migration on a copy and compare the attendance record IDs, relations, and totals.
 
-### 4. Import Schema
-- Go to **Settings → Import Collections**
-- Paste the contents of `pb_schema.json`
-- Click **Review → Confirm**
+## Provision portal users
 
-### 5. Seed Sample Data
-```powershell
-# Edit seed.js first — set admin email/password
-node seed.js
-```
+Create the person’s existing application profile in professors, students, or teaching_assistants. In the private PocketBase admin interface, create a portal_accounts record with a unique login email, an individual password, and its role. Fill exactly one matching profile relation, using professor_profile, student_profile, or ta_profile. For an application administrator, set the role to admin and leave all three profile relations empty. Share initial credentials through the institution’s approved private channel.
 
-## Directory Structure
+The portal uses HTTPS on a single origin. Sign-in sets a browser-session cookie with a 12-hour server limit. Remember me sets a seven-day limit and a persistent cookie. Sign-out, disabling the account, and password reset invalidate the relevant sessions. The application admin role has access to timetable, reporting, profile, room, and terminal operations. Infrastructure settings and account provisioning use the private PocketBase admin interface.
 
-```
-pocketbase/
-├── pocketbase.exe          # PocketBase binary (downloaded by setup.ps1)
-├── setup.ps1               # One-click setup script
-├── pb_schema.json          # Importable collection schema
-├── seed_data.json          # Sample test data
-├── seed.js                 # Script to populate test data
-├── pb_hooks/               # Custom API endpoints (auto-loaded)
-│   ├── sessions.js         # start-session, end-session
-│   ├── attendance.js       # record-attendance (RFID check-in)
-│   ├── reports.js          # attendance-report, student-warnings
-│   └── config.js           # defaults, validation, conflict detection
-├── pb_migrations/          # Schema migrations (auto-run)
-│   └── 1712782800_create_collections.js
-└── pb_data/                # SQLite database (auto-created)
-```
+Set ATTENDANCE_PUBLIC_ORIGIN to the gateway's exact HTTPS origin on the backend. Set the PocketBase Application URL to the same value and configure SMTP in PocketBase Settings. Send a reset to a staging account and follow its link to verify SMTP and the portal route. For loopback development, the Vite proxy preserves the portal host. Run PocketBase on loopback and open the Vite URL on 127.0.0.1.
 
-## Custom API Endpoints
+## Demo data and the attendance terminal
 
-| Method | Endpoint | Purpose |
-|--------|----------|---------|
-| POST | `/api/custom/start-session` | Professor starts session via PIN |
-| POST | `/api/custom/record-attendance` | Student RFID check-in |
-| POST | `/api/custom/end-session` | Close session + mark absentees |
-| GET | `/api/custom/attendance-report` | Session or subject report |
-| GET | `/api/custom/student-warnings` | Attendance warning thresholds |
-| GET | `/api/custom/health` | System health check |
-| GET | `/api/custom/dashboard-stats` | Dashboard statistics |
+Run seed.js only against a disposable demo database with PB_ADMIN_EMAIL and PB_ADMIN_PASSWORD. It clears the demo collections first. Provision demo login accounts individually. The seed carries draft timetable rows and historical attendance. Review and publish the timetable in the admin portal before opening room sessions. Review inactive or unrecognized cards and assign approved test cards at the student profile.
 
-## Test Credentials
+Before upgrading, back up PocketBase and close or reconcile any old active session. The migration preserves schedule and attendance IDs, normalizes weekday, semester and card formats, and stops on duplicate canonical card UIDs. Existing unversioned timetable rows are available for review in the timetable editor. Save and publish each active level and term to authorize terminal starts.
 
-### Professor PINs
-| Professor | PIN |
-|-----------|-----|
-| Dr. Ahmed Hassan | 1234 |
-| Dr. Fatima Al-Sayed | 5678 |
-| Prof. Omar Ibrahim | 9012 |
+## Provision a room terminal
 
-### Student RFID UIDs
-| Student | RFID |
-|---------|------|
-| Mohamed Ahmed Ali | A1:B2:C3:D1 |
-| Sara Mohamed Hassan | A1:B2:C3:D2 |
-| Youssef Khaled Ibrahim | A1:B2:C3:D3 |
-| Nour El-Din Mahmoud | A1:B2:C3:D4 |
-| Aya Abdel-Rahman | A1:B2:C3:D5 |
-| Hassan Tarek Mostafa | A1:B2:C3:D6 |
-| Mariam Adel Fouad | A1:B2:C3:D7 |
-| Kareem Samir Fathy | A1:B2:C3:D8 |
+Use an authorized admin session to call these routes. The browser session sends its cookie and CSRF header with each request. Private infrastructure operators can use their PocketBase Bearer credential on the backend.
 
-## Testing with cURL (PowerShell)
+| Operation | Request | Result |
+| --- | --- | --- |
+| POST /api/custom/admin/devices | room_id and a device label | device_id, room_id and device_token. Store the token when it is issued. |
+| POST /api/custom/admin/devices/{id}/revoke | Empty body | Revokes the terminal credential immediately. |
+| POST /api/custom/admin/instructor-pin | account_id and a four-to-eight-digit PIN string | Sets the assigned instructor's personal terminal PIN. |
+
+For a [local laptop camera pilot](../hardware/camera_pilot/README.md), set `face_enabled` to `true` when provisioning the room device. This authorizes that device to read the active room's roster and submit recognized student IDs. Use a separate credential for the pilot.
+
+To register a student's face, sign in to the portal as an administrator and choose **Users → Students → Register face**. The portal issues a ten-minute, one-time code for the camera laptop. PocketBase records the completed registration, and the encrypted face template stays on the laptop.
+
+Use the staged HTTPS gateway for a real terminal. The backend computes timetable windows in Africa/Cairo. The pilot uses September–January as first term, February–August as second term, and same-day timetable entries. An occurrence is identified by subject, type, cohort and scheduled Cairo date and start. Moving it to another room preserves its existing attendance.
+
+## Verify locally
+
+Run the disposable fixture from the repository root. The runner binds PocketBase to loopback and stops its own process when finished.
 
 ```powershell
-# Start a session
-Invoke-RestMethod -Method POST -Uri "http://127.0.0.1:8090/api/custom/start-session" `
-  -ContentType "application/json" `
-  -Body '{"pin": "1234", "room_code": "A101"}'
-
-# Record attendance
-Invoke-RestMethod -Method POST -Uri "http://127.0.0.1:8090/api/custom/record-attendance" `
-  -ContentType "application/json" `
-  -Body '{"rfid_uid": "A1:B2:C3:D1", "session_id": "YOUR_SESSION_ID"}'
-
-# End session
-Invoke-RestMethod -Method POST -Uri "http://127.0.0.1:8090/api/custom/end-session" `
-  -ContentType "application/json" `
-  -Body '{"session_id": "YOUR_SESSION_ID", "professor_id": "prof_ahmed"}'
-
-# Health check
-Invoke-RestMethod -Uri "http://127.0.0.1:8090/api/custom/health"
+./backend/pocketbase/tests/run-local.ps1
 ```
 
-## Built-in Features
+Use -Suite phase2 or -Suite phase3 to run one suite. Use -NodePath if Node is outside PATH. The release workflow uses Node.js 24. Run the release rehearsal against the installed binary with Python from the repository root. Add --backup when age and age-keygen are installed.
 
-- **Schedule conflict detection** — Prevents double-booking rooms or professors
-- **Time validation** — Ensures end_time > start_time and duration matches
-- **Auto-defaults** — Sets attendance_percentage=100, status=Active, etc.
-- **Late detection** — Auto-marks students as "Late" if >15 min after start
-- **Absent auto-fill** — When ending session, creates "Absent" records for missing students
-- **Warning thresholds** — 75% (warning), 60% (danger), 50% (critical)
+```powershell
+python ops/verify_local.py --pocketbase backend/pocketbase/.runtime/pocketbase.exe --backup
+```
+
+[Hardware guide](../hardware/README.md) · [Deployment and recovery runbook](../docs/deployment-and-handover.md)

@@ -1,33 +1,7 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
-  let collection;
-  try {
-    collection = app.findCollectionByNameOrId("18m3wm9z8hj5riw");
-  } catch (e) {
-    collection = new Collection({
-      id: "18m3wm9z8hj5riw",
-      name: "groups",
-      type: "base",
-      system: false,
-      fields: [],
-      indexes: [],
-      listRule: "",
-      viewRule: "",
-      createRule: "",
-      updateRule: "",
-      deleteRule: ""
-    });
-  }
-
-  collection.name = "groups";
-  collection.type = "base";
-  collection.system = false;
-  collection.listRule = "@request.auth.id != ''";
-  collection.viewRule = "@request.auth.id != ''";
-  collection.createRule = "@request.auth.collectionName = '_superusers'";
-  collection.updateRule = "@request.auth.collectionName = '_superusers'";
-  collection.deleteRule = "@request.auth.collectionName = '_superusers'";
-  collection.fields = [
+  const schema = require("./pb_hooks/base-schema.js");
+  const fields = [
     {
       autogeneratePattern: "[a-z0-9]{15}",
       hidden: false,
@@ -48,9 +22,6 @@ migrate((app) => {
     { cascadeDelete: false, collectionId: "n4ui4ywuipqs7rn", hidden: false, id: "grpstudsrel01", maxSelect: 999, minSelect: 0, name: "students", presentable: false, required: false, system: false, type: "relation" },
     { hidden: false, id: "grpcapacity01", max: 500, min: 1, name: "max_capacity", noDecimal: true, onlyInt: true, presentable: false, required: false, system: false, type: "number" }
   ];
-
-  return app.save(collection);
-}, (app) => {
-  const collection = app.findCollectionByNameOrId("18m3wm9z8hj5riw");
-  return app.save(collection);
+  const indexes = [];
+  schema.applyBase(app, "groups", fields, indexes);
 })

@@ -1,33 +1,7 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
-  let collection;
-  try {
-    collection = app.findCollectionByNameOrId("a6412v4e4kiesot");
-  } catch (e) {
-    collection = new Collection({
-      id: "a6412v4e4kiesot",
-      name: "subjects",
-      type: "base",
-      system: false,
-      fields: [],
-      indexes: [],
-      listRule: "",
-      viewRule: "",
-      createRule: "",
-      updateRule: "",
-      deleteRule: ""
-    });
-  }
-
-  collection.name = "subjects";
-  collection.type = "base";
-  collection.system = false;
-  collection.listRule = "@request.auth.id != ''";
-  collection.viewRule = "@request.auth.id != ''";
-  collection.createRule = "@request.auth.collectionName = '_superusers'";
-  collection.updateRule = "@request.auth.collectionName = '_superusers'";
-  collection.deleteRule = "@request.auth.collectionName = '_superusers'";
-  collection.fields = [
+  const schema = require("./pb_hooks/base-schema.js");
+  const fields = [
     {
       autogeneratePattern: "[a-z0-9]{15}",
       hidden: false,
@@ -134,12 +108,8 @@ migrate((app) => {
       type: "relation"
     }
   ];
-  collection.indexes = [
+  const indexes = [
     "CREATE UNIQUE INDEX idx_subjects_code ON subjects (code)"
   ];
-
-  return app.save(collection);
-}, (app) => {
-  const collection = app.findCollectionByNameOrId("a6412v4e4kiesot");
-  return app.save(collection);
+  schema.applyBase(app, "subjects", fields, indexes);
 })

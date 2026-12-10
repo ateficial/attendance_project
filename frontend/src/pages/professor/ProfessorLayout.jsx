@@ -5,17 +5,16 @@ import RoleLayoutShell from '../../components/layout/RoleLayoutShell';
 import { useAuth } from '../../hooks/useAuth';
 import { getProfessorCourses, getProfessorDashboardStats, getProfessorRecentAttendance } from '../../lib/apiClient';
 
-const navLinks = [
-  { to: '/professor', icon: 'dashboard', label: 'Overview', end: true },
-  { to: '/professor/courses', icon: 'menu_book', label: 'My Courses' },
-  { to: '/professor/attendance', icon: 'fact_check', label: 'Attendance Sheets' },
-  { to: '/professor/analytics', icon: 'bar_chart', label: 'Reports & Analytics' },
-  { to: '/professor/schedule', icon: 'calendar_month', label: 'Schedule' },
-  { to: '/professor/settings', icon: 'settings', label: 'Settings' },
-];
-
 export default function ProfessorLayout() {
-  const { user, logout, toggleLang, lang } = useAuth();
+  const { user, logout, toggleLang, lang, i } = useAuth();
+  const navLinks = [
+    { to: '/professor', icon: 'dashboard', label: i('campusOverview'), end: true },
+    { to: '/professor/courses', icon: 'menu_book', label: i('myCourses') },
+    { to: '/professor/attendance', icon: 'fact_check', label: i('attendanceSheets') },
+    { to: '/professor/analytics', icon: 'bar_chart', label: i('reportsAnalytics') },
+    { to: '/professor/schedule', icon: 'calendar_month', label: i('campusSchedule') },
+    { to: '/professor/settings', icon: 'settings', label: i('settings') },
+  ];
   const navigate = useNavigate();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -88,16 +87,16 @@ export default function ProfessorLayout() {
       .slice(0, 6);
   }, [searchItems, searchTerm]);
 
-  function handleLogout() {
-    logout();
+  async function handleLogout() {
+    if (!(await logout())) return;
     navigate('/login', { replace: true });
   }
 
   return (
     <RoleLayoutShell
       role="professor"
-      brandTitle="Smart Attendance"
-      roleLabel="Professor Portal"
+      brandTitle={i('appName')}
+      roleLabel={i('professor')}
       initials={initials}
       userName={user?.name || user?.name_en || 'Professor'}
       userMeta={user?.email || 'Senior Faculty'}
@@ -105,7 +104,7 @@ export default function ProfessorLayout() {
       onLogout={handleLogout}
       searchTerm={searchTerm}
       onSearchTermChange={setSearchTerm}
-      searchPlaceholder="Search courses and students"
+      searchPlaceholder={i('campusSearchPortal')}
       searchResults={filteredSearchItems}
       onSearchSelect={(item) => {
         setSearchTerm('');
@@ -124,13 +123,13 @@ export default function ProfessorLayout() {
       profileItems={[
         {
           key: 'settings',
-          label: 'Change Passcode',
+          label: i('changeSessionPasscode'),
           icon: 'password',
           onClick: () => navigate('/professor/settings'),
         },
         {
           key: 'logout',
-          label: 'Logout',
+          label: i('logout'),
           icon: 'logout',
           onClick: handleLogout,
           danger: true,

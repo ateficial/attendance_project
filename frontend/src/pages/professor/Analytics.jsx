@@ -129,6 +129,8 @@ export default function Analytics() {
     for (const session of sessions) {
       const records = Array.isArray(session.records) ? session.records : [];
       for (const record of records) {
+        const status = String(record.status || '').toLowerCase();
+        if (!['present', 'late', 'absent'].includes(status)) continue;
         const key = record.student_id || record.student_id_number || record.student_name;
         if (!map.has(key)) {
           map.set(key, {
@@ -142,7 +144,6 @@ export default function Analytics() {
         }
 
         const current = map.get(key);
-        const status = String(record.status || '').toLowerCase();
         if (status === 'present') current.present += 1;
         else if (status === 'absent') current.absent += 1;
         else if (status === 'late') current.late += 1;
@@ -215,7 +216,7 @@ export default function Analytics() {
     [report],
   );
 
-  function exportRows(format) {
+  async function exportRows(format) {
     const rows = studentRows.map((row) => ({
       student_id_number: row.student_id_number,
       student_name: row.student_name,
@@ -245,9 +246,14 @@ export default function Analytics() {
     };
 
     if (format === 'pdf') {
-      exportToPDF(rows, 'Professor Analytics Report', columns, 'professor-analytics', meta);
+      try {
+        await exportToPDF(rows, 'Professor Analytics Report', columns, 'professor-analytics', meta);
+      } catch {
+        toast.error('Could not export the PDF');
+        return;
+      }
     } else {
-      exportToExcel(rows, columns, 'professor-analytics');
+      await exportToExcel(rows, columns, 'professor-analytics');
     }
 
     toast.success(`Exported ${format.toUpperCase()} successfully`);

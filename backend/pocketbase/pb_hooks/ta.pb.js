@@ -1,28 +1,11 @@
 /// <reference path="../pb_data/types.d.ts" />
 
-const TA_PORTAL_JWT_SECRET = "smart-attendance-jwt-v1";
 
 function taQueryValue(c, key) {
     const info = c.requestInfo();
     const raw = info.query ? info.query[key] : "";
     if (Array.isArray(raw)) return String(raw[0] || "");
     return String(raw || "");
-}
-
-function taClaims(c, allowedRoles) {
-    const info = c.requestInfo();
-    const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-    if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-    try {
-        const token = authHeader.slice(7).trim();
-        const claims = $security.parseJWT(token, TA_PORTAL_JWT_SECRET);
-        if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-        if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-        return claims;
-    } catch (e) {
-        return null;
-    }
 }
 
 function taResolveIdentity(c, claims) {
@@ -62,38 +45,6 @@ routerAdd("GET", "/api/custom/ta/subjects", (c) => {
         return String(raw || "");
     });
 
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const resolveIdentity = ((claims) => {
         if (claims.role === "admin") {
             return String(queryValue("ta_id") || "").trim();
@@ -121,7 +72,7 @@ routerAdd("GET", "/api/custom/ta/subjects", (c) => {
         });
     });
 
-    const claims = resolveClaims(["ta", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["ta", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -188,38 +139,6 @@ routerAdd("GET", "/api/custom/ta/sessions", (c) => {
         return String(raw || "");
     });
 
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const resolveIdentity = ((claims) => {
         if (claims.role === "admin") {
             return String(queryValue("ta_id") || "").trim();
@@ -247,7 +166,7 @@ routerAdd("GET", "/api/custom/ta/sessions", (c) => {
         });
     });
 
-    const claims = resolveClaims(["ta", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["ta", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }
@@ -322,38 +241,6 @@ routerAdd("GET", "/api/custom/ta/recent-attendance", (c) => {
         return String(raw || "");
     });
 
-    const resolveClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = info.headers?.authorization || info.headers?.Authorization || "";
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
     const resolveIdentity = ((claims) => {
         if (claims.role === "admin") {
             return String(queryValue("ta_id") || "").trim();
@@ -381,7 +268,7 @@ routerAdd("GET", "/api/custom/ta/recent-attendance", (c) => {
         });
     });
 
-    const claims = resolveClaims(["ta", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["ta", "admin"]);
     if (!claims) {
         return c.json(401, { status: "error", code: "UNAUTHORIZED", message: "Authorization required" });
     }

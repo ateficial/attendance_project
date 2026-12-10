@@ -1,16 +1,14 @@
 /// <reference path="../pb_data/types.d.ts" />
 
 function ensureField(collection, field) {
-  if (!collection.fields || typeof collection.fields.getByName !== "function") {
-    collection.fields = new FieldsList();
+  if (!collection.fields.getByName(field.name)) {
+    collection.fields.addMarshaledJSON(JSON.stringify([field]));
   }
-  const exists = collection.fields.getByName(field.name);
-  if (!exists) collection.fields.add(new Field(field));
 }
 
 function ensureIndex(collection, indexSql) {
-  if (!Array.isArray(collection.indexes)) collection.indexes = [];
-  if (!collection.indexes.includes(indexSql)) collection.indexes.push(indexSql);
+  const indexes = Array.from(collection.indexes);
+  if (!indexes.includes(indexSql)) collection.indexes = indexes.concat(indexSql);
 }
 
 migrate((app) => {

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import pb from "../../lib/pb";
+import { adminCollection } from "../../lib/adminCollection";
 import {
   createAdminTA,
   deleteAdminTA,
@@ -9,6 +9,9 @@ import {
   updateAdminTA,
 } from "../../lib/apiClient";
 import Skeleton from "../../components/ui/Skeleton";
+import Button from "../../components/ui/Button";
+import Icon from "../../components/ui/Icon";
+import FaceEnrollmentDialog from "./FaceEnrollmentDialog";
 
 const USER_TABS = [
   { key: "students", label: "Students" },
@@ -65,6 +68,7 @@ export default function AdminUsers() {
   const [tasLoading, setTAsLoading] = useState(true);
 
   const [studentModal, setStudentModal] = useState({ open: false, form: null, error: "", saving: false });
+  const [faceEnrollmentOpen, setFaceEnrollmentOpen] = useState(false);
   const [professorModal, setProfessorModal] = useState({ open: false, form: null, error: "", saving: false });
   const [taModal, setTAModal] = useState({ open: false, mode: "create", form: null, error: "", saving: false });
 
@@ -92,8 +96,8 @@ export default function AdminUsers() {
   async function loadLookups() {
     try {
       const [subjectRes, groupRes] = await Promise.all([
-        pb.collection("subjects").getList(1, 500, { sort: "code" }),
-        pb.collection("groups").getList(1, 500, { sort: "group_name" }),
+        adminCollection("subjects").getList(1, 500, { sort: "code" }),
+        adminCollection("groups").getList(1, 500, { sort: "group_name" }),
       ]);
       setSubjects(subjectRes.items || []);
       setGroups(groupRes.items || []);
@@ -127,7 +131,7 @@ export default function AdminUsers() {
   async function loadProfessors() {
     setProfessorsLoading(true);
     try {
-      const rows = await pb.collection("professors").getFullList({
+      const rows = await adminCollection("professors").getFullList({
         sort: "name_en",
         expand: "assigned_subjects",
       });
@@ -243,7 +247,6 @@ export default function AdminUsers() {
         phone: professor.phone || "",
         office_location: professor.office_location || "",
         assigned_subjects: parseSubjectIds(professor),
-        session_passcode: professor.session_passcode || "",
         status: String(professor.status || "active").toLowerCase(),
       },
     });
@@ -269,7 +272,7 @@ export default function AdminUsers() {
     resetNotices();
 
     try {
-      await pb.collection("professors").update(form.id, {
+      await adminCollection("professors").update(form.id, {
         name_en: form.name_en,
         name_ar: form.name_ar,
         email: form.email.trim().toLowerCase(),
@@ -278,7 +281,6 @@ export default function AdminUsers() {
         phone: form.phone,
         office_location: form.office_location,
         assigned_subjects: form.assigned_subjects,
-        session_passcode: form.session_passcode,
         status: form.status,
       });
 
@@ -426,10 +428,19 @@ export default function AdminUsers() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-[var(--text-3xl)] font-bold text-[var(--color-text-primary)]">User Management</h2>
-        <p className="mt-1 text-[var(--text-base)] text-[var(--color-text-secondary)]">Manage students, professors, and teaching assistants.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-[var(--text-3xl)] font-bold text-[var(--color-text-primary)]">User Management</h2>
+          <p className="mt-1 text-[var(--text-base)] text-[var(--color-text-secondary)]">Manage students, professors, and teaching assistants.</p>
+        </div>
+        {activeTab === "students" && (
+          <Button leftIcon={<Icon name="face" />} onClick={() => setFaceEnrollmentOpen(true)}>Register face</Button>
+        )}
       </div>
+
+      {faceEnrollmentOpen && (
+        <FaceEnrollmentDialog onClose={() => setFaceEnrollmentOpen(false)} onStudentCreated={loadStudents} />
+      )}
 
       {(message || error) && (
         <div
@@ -998,20 +1009,6 @@ export default function AdminUsers() {
                     setProfessorModal((prev) => ({
                       ...prev,
                       form: { ...prev.form, office_location: event.target.value },
-                    }))
-                  }
-                  className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] text-sm"
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs text-[var(--color-text-secondary)]">Session Passcode</span>
-                <input
-                  value={professorModal.form.session_passcode}
-                  onChange={(event) =>
-                    setProfessorModal((prev) => ({
-                      ...prev,
-                      form: { ...prev.form, session_passcode: event.target.value },
                     }))
                   }
                   className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] text-sm"

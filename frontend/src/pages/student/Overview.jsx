@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import { exportToPDF, getStudentDashboardStats, getStudentHistory, getStudentWarnings } from '../../lib/apiClient';
@@ -114,9 +115,9 @@ export default function Overview() {
       'student-history',
       {
         Student: user?.name_en || user?.name || 'Student',
-        StudentID: user?.national_id || '-',
+        StudentID: user?.student_id_number || user?.id || '-',
       }
-    );
+    ).catch(() => toast.error('Could not export the PDF'));
   }
 
   if (loading) {

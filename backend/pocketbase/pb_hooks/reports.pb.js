@@ -5,6 +5,7 @@
 // Query params: ?session_id=xxx OR ?subject_id=xxx&date_from=...&date_to=...
 // ============================================================
 routerAdd("GET", "/api/custom/attendance-report", (c) => {
+    const domain = require(__hooks + "/attendance-domain.js");
     const queryValue = ((key) => {
         const info = c.requestInfo();
         const raw = info.query ? info.query[key] : "";
@@ -12,39 +13,8 @@ routerAdd("GET", "/api/custom/attendance-report", (c) => {
         return String(raw || "");
     });
 
-    const reportClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = (info.headers?.authorization || info.headers?.Authorization || "").trim();
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
-    const claims = reportClaims(["professor", "student", "admin", "ta"]);
+    const auth = require(__hooks + "/portal-access.js");
+    const claims = auth.claims(c, ["professor", "student", "admin", "ta"]);
     if (!claims) {
         return c.json(401, {
             status: "error",
@@ -71,53 +41,6 @@ routerAdd("GET", "/api/custom/attendance-report", (c) => {
             });
         }
 
-        if (claims.role === "professor" && session.getString("professor_id") !== claims.sub) {
-            return c.json(403, {
-                status: "error",
-                code: "FORBIDDEN",
-                message: "You can only access your own sessions"
-            });
-        }
-
-        if (claims.role === "ta") {
-            let scheduleForAccess = null;
-            try {
-                scheduleForAccess = $app.findRecordById("schedules", session.getString("schedule_id"));
-            } catch (e) {
-                return c.json(404, {
-                    status: "error",
-                    code: "SCHEDULE_NOT_FOUND",
-                    message: "Schedule not found for this session"
-                });
-            }
-
-            if (scheduleForAccess.getString("ta_id") !== claims.sub) {
-                return c.json(403, {
-                    status: "error",
-                    code: "FORBIDDEN",
-                    message: "You can only access sessions assigned to you"
-                });
-            }
-        }
-
-        if (claims.role === "student") {
-            const ownRecord = $app.findRecordsByFilter(
-                "attendance_records",
-                "session_id = {:sid} && student_id = {:studentId}",
-                "",
-                1,
-                0,
-                { sid: sessionId, studentId: claims.sub }
-            );
-            if (ownRecord.length === 0) {
-                return c.json(403, {
-                    status: "error",
-                    code: "FORBIDDEN",
-                    message: "Students can only access sessions they attended"
-                });
-            }
-        }
-
         // Get schedule + subject info
         let schedule, subject, group, professor;
         try {
@@ -127,17 +50,20 @@ routerAdd("GET", "/api/custom/attendance-report", (c) => {
             professor = $app.findRecordById("professors", session.getString("professor_id"));
         } catch (e) { /* partial info ok */ }
 
-        // Get attendance records
-        const records = $app.findRecordsByFilter(
-            "attendance_records",
-            "session_id = {:sid}",
-            "check_in_time",
-            0, 0,
-            { sid: sessionId }
-        );
+        if (claims.role !== "student" && !auth.canReadSession(claims, session, schedule)) {
+            return c.json(403, { status: "error", code: "FORBIDDEN", message: "Session is outside your assignment" });
+        }
+        const records = auth.attendanceRows($app, claims, sessionId, "check_in_time");
+        if (claims.role === "student" && records.length === 0) {
+            return c.json(403, { status: "error", code: "FORBIDDEN", message: "Session is outside your attendance history" });
+        }
 
         const attendanceList = [];
-        let presentCount = 0, absentCount = 0, lateCount = 0, excusedCount = 0;
+        const totals = domain.count(records);
+        const presentCount = totals.present;
+        const absentCount = totals.absent;
+        const lateCount = totals.late;
+        const excusedCount = totals.excused;
 
         for (const rec of records) {
             let studentInfo = null;
@@ -146,25 +72,40 @@ routerAdd("GET", "/api/custom/attendance-report", (c) => {
             } catch (e) { /* skip */ }
 
             const status = rec.getString("status");
-            if (status === "Present") presentCount++;
-            else if (status === "Absent") absentCount++;
-            else if (status === "Late") lateCount++;
-            else if (status === "Excused") excusedCount++;
 
             attendanceList.push({
                 student_id: rec.getString("student_id"),
                 student_name: studentInfo ? studentInfo.getString("name_en") : "Unknown",
                 student_name_ar: studentInfo ? studentInfo.getString("name_ar") : "غير معروف",
-                national_id: studentInfo ? studentInfo.getString("national_id") : "",
+                student_id_number: studentInfo ? studentInfo.getString("student_id_number") : "",
                 status: status,
                 check_in_time: rec.getString("check_in_time"),
                 verified: rec.getBool("verified")
             });
         }
 
-        const totalStudents = session.getInt("total_students") || records.length;
-        const attendancePercentage = totalStudents > 0
-            ? Math.round(((presentCount + lateCount) / totalStudents) * 100)
+        if (claims.role !== "student" && session.getString("status") === "Active") {
+            const attendance = require(__hooks + "/attendance-service.js");
+            const marked = new Set(records.map((record) => record.getString("student_id")));
+            for (const studentId of attendance.rosterFor($app, session)) {
+                if (marked.has(studentId)) continue;
+                let student;
+                try { student = $app.findRecordById("students", studentId); } catch (_) { continue; }
+                attendanceList.push({
+                    student_id: student.id,
+                    student_name: student.getString("name_en"),
+                    student_name_ar: student.getString("name_ar"),
+                    student_id_number: student.getString("student_id_number"),
+                    status: "Pending",
+                    check_in_time: "",
+                    verified: false,
+                });
+            }
+        }
+
+        const totalStudents = claims.role === "student" ? records.length : (session.getInt("total_students") || records.length);
+        const attendancePercentage = session.getString("status") === "Closed"
+            ? domain.percentage(presentCount + lateCount, presentCount + lateCount + absentCount)
             : 0;
 
         return c.json(200, {
@@ -222,42 +163,6 @@ routerAdd("GET", "/api/custom/attendance-report", (c) => {
             return c.json(404, { status: "error", code: "SUBJECT_NOT_FOUND", message: "Subject not found" });
         }
 
-        if (claims.role === "professor") {
-            const professorSchedules = $app.findRecordsByFilter(
-                "schedules",
-                "subject_id = {:subjectId} && professor_id = {:professorId}",
-                "",
-                1,
-                0,
-                { subjectId: subjectId, professorId: claims.sub }
-            );
-            if (professorSchedules.length === 0) {
-                return c.json(403, {
-                    status: "error",
-                    code: "FORBIDDEN",
-                    message: "You can only access subjects assigned to you"
-                });
-            }
-        }
-
-        if (claims.role === "ta") {
-            const taSchedules = $app.findRecordsByFilter(
-                "schedules",
-                "subject_id = {:subjectId} && ta_id = {:taId}",
-                "",
-                1,
-                0,
-                { subjectId: subjectId, taId: claims.sub }
-            );
-            if (taSchedules.length === 0) {
-                return c.json(403, {
-                    status: "error",
-                    code: "FORBIDDEN",
-                    message: "You can only access subjects assigned to you"
-                });
-            }
-        }
-
         if (claims.role === "student") {
             const student = $app.findRecordById("students", claims.sub);
             const registeredCourses = student.get("registered_courses");
@@ -294,13 +199,11 @@ routerAdd("GET", "/api/custom/attendance-report", (c) => {
             }
         }
 
-        // Find all schedules for this subject
-        const schedules = $app.findRecordsByFilter(
-            "schedules", "subject_id = {:subId}", "", 0, 0, { subId: subjectId }
-        );
-        const scheduleIds = schedules.map(s => s.getString("id"));
-
-        if (scheduleIds.length === 0) {
+        const schedules = auth.schedulesForSubject($app, claims, subjectId);
+        if (schedules.length === 0 && (claims.role === "professor" || claims.role === "ta")) {
+            return c.json(403, { status: "error", code: "FORBIDDEN", message: "Subject is outside your assignment" });
+        }
+        if (schedules.length === 0) {
             return c.json(200, {
                 status: "ok",
                 report_type: "subject",
@@ -312,46 +215,29 @@ routerAdd("GET", "/api/custom/attendance-report", (c) => {
 
         // Build the subject sessions list by querying each schedule id.
         const sessions = [];
-        for (const scheduleId of scheduleIds) {
-            let filter = "schedule_id = {:scheduleId}";
-            const params = { scheduleId: scheduleId };
-            if (dateFrom) {
-                filter += " && start_time >= {:dateFrom}";
-                params.dateFrom = dateFrom;
-            }
-            if (dateTo) {
-                filter += " && start_time <= {:dateTo}";
-                params.dateTo = dateTo;
-            }
-
-            const rows = $app.findRecordsByFilter("sessions", filter, "start_time", 0, 0, params);
+        for (const schedule of schedules) {
+            const rows = domain.closedSessions($app, schedule.id, dateFrom, dateTo);
             for (const row of rows) {
-                sessions.push(row);
+                if (claims.role === "student" || auth.canReadSession(claims, row, schedule)) sessions.push(row);
             }
         }
 
         sessions.sort((a, b) => String(a.getString("start_time")).localeCompare(String(b.getString("start_time"))));
 
-        let totalPresent = 0, totalAbsent = 0, totalLate = 0;
+        let totalPresent = 0, totalAbsent = 0, totalLate = 0, totalExcused = 0;
         const sessionSummaries = [];
 
         for (const sess of sessions) {
-            const records = $app.findRecordsByFilter(
-                "attendance_records", "session_id = {:sid}", "", 0, 0, { sid: sess.getString("id") }
-            );
-            let sp = 0, sa = 0, sl = 0;
-            for (const r of records) {
-                const st = r.getString("status");
-                if (st === "Present") sp++;
-                else if (st === "Absent") sa++;
-                else if (st === "Late") sl++;
-            }
+            const records = auth.attendanceRows($app, claims, sess.id);
+            if (claims.role === "student" && records.length === 0) continue;
+            const { present: sp, absent: sa, late: sl, excused } = domain.count(records);
             totalPresent += sp; totalAbsent += sa; totalLate += sl;
+            totalExcused += excused;
             sessionSummaries.push({
                 session_id: sess.getString("id"),
                 date: sess.getString("start_time"),
                 status: sess.getString("status"),
-                present: sp, absent: sa, late: sl,
+                present: sp, absent: sa, late: sl, excused,
                 total: sp + sa + sl
             });
         }
@@ -365,10 +251,10 @@ routerAdd("GET", "/api/custom/attendance-report", (c) => {
             report_type: "subject",
             subject: { code: subject.getString("code"), name_en: subject.getString("name_en"), name_ar: subject.getString("name_ar") },
             date_range: { from: dateFrom || "all", to: dateTo || "all" },
-            overall: { total_records: grandTotal, present: totalPresent, late: totalLate, absent: totalAbsent, attendance_percentage: overallPercentage },
+            overall: { total_records: grandTotal, present: totalPresent, late: totalLate, absent: totalAbsent, excused: totalExcused, attendance_percentage: overallPercentage },
             sessions: sessionSummaries,
             data: {
-                overall: { total_records: grandTotal, present: totalPresent, late: totalLate, absent: totalAbsent, attendance_percentage: overallPercentage },
+                overall: { total_records: grandTotal, present: totalPresent, late: totalLate, absent: totalAbsent, excused: totalExcused, attendance_percentage: overallPercentage },
                 sessions: sessionSummaries
             }
         });
@@ -390,39 +276,7 @@ routerAdd("GET", "/api/custom/student-warnings", (c) => {
         return String(raw || "");
     });
 
-    const reportClaims = ((allowedRoles) => {
-        const info = c.requestInfo();
-        const authHeader = (info.headers?.authorization || info.headers?.Authorization || "").trim();
-        if (!authHeader || !authHeader.startsWith("Bearer ")) return null;
-
-        try {
-            const token = authHeader.slice(7).trim();
-            const claims = $security.parseJWT(token, "smart-attendance-jwt-v1");
-            if (!claims || claims.type !== "access" || !claims.sub || !claims.role) return null;
-            if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-            return claims;
-        } catch (e) {
-            try {
-                const token = authHeader.slice(7).trim();
-                const authRecord = $app.findAuthRecordByToken(token, "auth");
-                const collectionName = authRecord.collection().name;
-                if (collectionName !== "_superusers") return null;
-
-                const claims = {
-                    sub: authRecord.getString("id"),
-                    role: "admin",
-                    type: "access",
-                    email: authRecord.getString("email")
-                };
-                if (allowedRoles && allowedRoles.length > 0 && !allowedRoles.includes(claims.role)) return null;
-                return claims;
-            } catch (fallbackError) {
-                return null;
-            }
-        }
-    });
-
-    const claims = reportClaims(["professor", "student", "admin"]);
+    const claims = require(__hooks + "/portal-access.js").claims(c, ["student", "admin"]);
     if (!claims) {
         return c.json(401, {
             status: "error",
@@ -443,28 +297,6 @@ routerAdd("GET", "/api/custom/student-warnings", (c) => {
             code: "FORBIDDEN",
             message: "You can only access your own warnings"
         });
-    }
-
-    if (claims.role === "professor") {
-        const student = $app.findRecordById("students", studentId);
-        const registeredCourses = student.get("registered_courses");
-        const taught = $app.findRecordsByFilter(
-            "schedules",
-            "professor_id = {:profId}",
-            "",
-            0,
-            0,
-            { profId: claims.sub }
-        );
-        const taughtSubjects = new Set(taught.map((item) => item.getString("subject_id")));
-        const canAccess = Array.isArray(registeredCourses) && registeredCourses.some((subjectId) => taughtSubjects.has(subjectId));
-        if (!canAccess) {
-            return c.json(403, {
-                status: "error",
-                code: "FORBIDDEN",
-                message: "You can only access warnings for your own students"
-            });
-        }
     }
 
     let student;
@@ -513,7 +345,7 @@ routerAdd("GET", "/api/custom/student-warnings", (c) => {
         // Get all attendance records for this student + subject
         const records = $app.findRecordsByFilter(
             "attendance_records",
-            "student_id = {:studentId} && subject_id = {:subjectId}",
+            "student_id = {:studentId} && subject_id = {:subjectId} && session_id.status = 'Closed'",
             "", 0, 0,
             { studentId: studentId, subjectId: courseId }
         );
@@ -529,9 +361,9 @@ routerAdd("GET", "/api/custom/student-warnings", (c) => {
             else if (st === "Excused") excused++;
         }
 
-        const totalSessions = present + absent + late + excused;
+        const totalSessions = present + absent + late;
         const attendedSessions = present + late; // Late still counts as attended
-        const percentage = totalSessions > 0 ? Math.round((attendedSessions / totalSessions) * 100) : 100;
+        const percentage = totalSessions > 0 ? (attendedSessions / totalSessions) * 100 : 100;
 
         if (percentage < worstPercentage) worstPercentage = percentage;
 

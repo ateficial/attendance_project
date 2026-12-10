@@ -1,6 +1,17 @@
 pb_data
+pb_data_backup
+.runtime
+tests
+*.db
+*.db-*
 *.exe
 *.zip
+*.age
+*.key
+*.pem
+*.log
+.env
+.env.*
 node_modules
 .git
 .gitignore

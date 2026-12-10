@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import pb from "../../lib/pb";
+import { adminCollection } from "../../lib/adminCollection";
 import {
   exportToExcel,
   exportToPDF,
@@ -31,10 +31,10 @@ function warningBadgeClass(level) {
   return "bg-amber-100 text-amber-700 border-amber-300";
 }
 
-function toDateOnly(value) {
-  if (!value) return "";
-  return String(value).slice(0, 10);
-}
+const cairoDate = new Intl.DateTimeFormat("sv-SE", { timeZone: "Africa/Cairo", dateStyle: "short" });
+const cairoDateTime = new Intl.DateTimeFormat(undefined, {
+  timeZone: "Africa/Cairo", dateStyle: "short", timeStyle: "short",
+});
 
 export default function AdminReports() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -159,7 +159,7 @@ export default function AdminReports() {
     if (activeTab === "warnings") {
       loadWarnings();
     }
-  }, [activeTab, warningFilters.level, warningFilters.subject_id, warningFilters.threshold]);
+  }, [activeTab, subjects, warningFilters.level, warningFilters.subject_id, warningFilters.threshold]);
 
   async function loadData() {
     setLoading(true);
@@ -167,12 +167,12 @@ export default function AdminReports() {
 
     try {
       const [subjectRows, sessionRows, roomRows, scheduleRows, professorRows, taRows] = await Promise.all([
-        pb.collection("subjects").getFullList({ sort: "code" }),
-        pb.collection("sessions").getFullList({ sort: "-start_time" }),
-        pb.collection("rooms").getFullList({ sort: "room_code" }),
-        pb.collection("schedules").getFullList({ sort: "day_of_week,start_time" }),
-        pb.collection("professors").getFullList({ sort: "name_en" }),
-        pb.collection("teaching_assistants").getFullList({ sort: "name" }),
+        adminCollection("subjects").getFullList({ sort: "code" }),
+        adminCollection("sessions").getFullList({ status: "Closed", sort: "-start_time" }),
+        adminCollection("rooms").getFullList({ sort: "room_code" }),
+        adminCollection("schedules").getFullList({ sort: "day_of_week,start_time" }),
+        adminCollection("professors").getFullList({ sort: "name_en" }),
+        adminCollection("teaching_assistants").getFullList({ sort: "name" }),
       ]);
 
       setSubjects(subjectRows || []);
@@ -193,21 +193,25 @@ export default function AdminReports() {
     return sessions.map((session) => {
       const schedule = scheduleById[session.schedule_id] || null;
       const subject = schedule ? subjectById[schedule.subject_id] : null;
-      const room = schedule ? roomById[schedule.room_id] : null;
+      const room = roomById[session.room_id || schedule?.room_id];
 
-      const professor = schedule?.professor_id ? professorById[schedule.professor_id] : null;
-      const ta = schedule?.ta_id ? taById[schedule.ta_id] : null;
+      const professor = professorById[session.professor_id || schedule?.professor_id];
+      const ta = taById[session.ta_id || schedule?.ta_id];
 
-      const present = Number(session.present_count || 0);
       const absent = Number(session.absent_count || 0);
       const late = Number(session.late_count || 0);
-      const total = Number(session.total_students || present + absent + late);
-      const attendancePct = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
+      const attended = Number(session.present_count || 0);
+      const present = attended - late;
+      const excused = Number(session.excused_count || 0);
+      const required = attended + absent;
+      const attendancePct = required ? Math.round((attended / required) * 100) : 0;
+      const date = new Date(String(session.start_time || "").replace(" ", "T"));
+      const hasDate = Number.isFinite(date.getTime());
 
       return {
         id: session.id,
-        date: session.start_time,
-        date_only: toDateOnly(session.start_time),
+        date: hasDate ? cairoDateTime.format(date) : "",
+        date_only: hasDate ? cairoDate.format(date) : "",
         level: normalizeLevel(subject?.level || schedule?.level),
         subject_id: subject?.id || schedule?.subject_id || "",
         subject_code: subject?.code || subject?.subject_code || "-",
@@ -218,10 +222,11 @@ export default function AdminReports() {
             ? professor.name_en || professor.name_ar || professor.email
             : "-",
         room: room?.room_code || room?.name || room?.building || "-",
-        total_students: total,
+        total_students: Number(session.total_students || required + excused),
         present,
         absent,
         late,
+        excused,
         attendance_pct: attendancePct,
       };
     });
@@ -271,6 +276,8 @@ export default function AdminReports() {
 
         for (const session of report.sessions || []) {
           for (const record of session.records || []) {
+            const status = String(record.status || "").toLowerCase();
+            if (!["present", "late", "absent"].includes(status)) continue;
             const key = `${subjectId}:${record.student_id}`;
             if (!byStudentSubject[key]) {
               byStudentSubject[key] = {
@@ -290,7 +297,6 @@ export default function AdminReports() {
             const row = byStudentSubject[key];
             row.total += 1;
 
-            const status = String(record.status || "").toLowerCase();
             if (status === "present" || status === "late") {
               row.attended += 1;
             } else if (status === "absent") {
@@ -302,6 +308,7 @@ export default function AdminReports() {
 
       const threshold = Number(warningFilters.threshold || 75);
       const rows = Object.values(byStudentSubject)
+        .filter((row) => row.attended * 100 < threshold * row.total)
         .map((row) => {
           const attendancePct = row.total > 0 ? (row.attended / row.total) * 100 : 0;
           const absencePct = row.total > 0 ? (row.absent / row.total) * 100 : 0;
@@ -320,7 +327,6 @@ export default function AdminReports() {
             warning_level: warningLevel,
           };
         })
-        .filter((row) => row.attendance_pct < threshold)
         .filter((row) => row.warning_level !== "ok")
         .sort((a, b) => b.absence_pct - a.absence_pct);
 
@@ -346,64 +352,30 @@ export default function AdminReports() {
     setError("");
 
     try {
-      const rows = [];
-      const subjectIds = sessionFilters.subject_id
-        ? [sessionFilters.subject_id]
-        : [...new Set(filteredSessionRows.map((item) => item.subject_id).filter(Boolean))];
-
-      for (const subjectId of subjectIds) {
-        const payload = await getSubjectAttendanceExportData(
-          subjectId,
-          sessionFilters.date_from || undefined,
-          sessionFilters.date_to || undefined
-        );
-
-        const subjectName = payload.subject?.name || payload.subject?.code || "";
-        const subjectCode = payload.subject?.code || "";
-
-        for (const session of payload.sessions || []) {
-          let present = 0;
-          let absent = 0;
-          let late = 0;
-
-          for (const record of session.records || []) {
-            const status = String(record.status || "").toLowerCase();
-            if (status === "present") present += 1;
-            else if (status === "late") late += 1;
-            else if (status === "absent") absent += 1;
-          }
-
-          const total = present + absent + late;
-          const attendancePct = total > 0 ? Math.round(((present + late) / total) * 100) : 0;
-
-          rows.push({
-            session_date: session.date,
-            subject: `${subjectCode} ${subjectName}`.trim(),
-            instructor: session.instructor || "-",
-            total_students: total,
-            present,
-            absent,
-            late,
-            attendance_percentage: `${attendancePct}%`,
-          });
-        }
-      }
+      const rows = filteredSessionRows.map((row) => ({
+        ...row,
+        session_date: row.date,
+        subject: `${row.subject_code} ${row.subject_name}`,
+        attendance_percentage: `${row.attendance_pct}%`,
+      }));
 
       const columns = [
         { key: "session_date", label: "Session Date" },
         { key: "subject", label: "Subject" },
         { key: "instructor", label: "Professor/TA" },
+        { key: "room", label: "Room" },
         { key: "total_students", label: "Total Students" },
         { key: "present", label: "Present" },
         { key: "absent", label: "Absent" },
         { key: "late", label: "Late" },
+        { key: "excused", label: "Excused" },
         { key: "attendance_percentage", label: "Attendance %" },
       ];
 
       if (format === "excel") {
-        exportToExcel(rows, columns, "admin-session-reports");
+        await exportToExcel(rows, columns, "admin-session-reports");
       } else {
-        exportToPDF(rows, "Admin Session Reports", columns, "admin-session-reports", {
+        await exportToPDF(rows, "Admin Session Reports", columns, "admin-session-reports", {
           Level: sessionFilters.level || "All",
           Subject: sessionFilters.subject_id
             ? subjectById[sessionFilters.subject_id]?.name_en || subjectById[sessionFilters.subject_id]?.name_ar || "Selected"
@@ -444,7 +416,7 @@ export default function AdminReports() {
     ];
 
     if (format === "excel") {
-      exportToExcel(rows, columns, "admin-student-warnings");
+      exportToExcel(rows, columns, "admin-student-warnings").catch(() => setError("Could not export the Excel report"));
     } else {
       exportToPDF(rows, "Admin Student Warnings", columns, "admin-student-warnings", {
         Level: warningFilters.level || "All",
@@ -452,7 +424,7 @@ export default function AdminReports() {
           ? subjectById[warningFilters.subject_id]?.name_en || subjectById[warningFilters.subject_id]?.name_ar || "Selected"
           : "All",
         Threshold: `< ${warningFilters.threshold}% attendance`,
-      });
+      }).catch(() => setError("Could not export the PDF"));
     }
   }
 
@@ -659,13 +631,14 @@ export default function AdminReports() {
                       <th className="px-4 py-3">Present</th>
                       <th className="px-4 py-3">Absent</th>
                       <th className="px-4 py-3">Late</th>
+                      <th className="px-4 py-3">Excused</th>
                       <th className="px-4 py-3">Attendance %</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[var(--color-border)]">
                     {filteredSessionRows.map((row) => (
                       <tr key={row.id} className="hover:bg-[var(--color-surface-2)]">
-                        <td className="px-4 py-3">{new Date(row.date).toLocaleString()}</td>
+                        <td className="px-4 py-3">{row.date}</td>
                         <td className="px-4 py-3">{`${row.subject_code} ${row.subject_name}`}</td>
                         <td className="px-4 py-3">{row.instructor}</td>
                         <td className="px-4 py-3">{row.room}</td>
@@ -673,12 +646,13 @@ export default function AdminReports() {
                         <td className="px-4 py-3">{row.present}</td>
                         <td className="px-4 py-3">{row.absent}</td>
                         <td className="px-4 py-3">{row.late}</td>
+                        <td className="px-4 py-3">{row.excused}</td>
                         <td className="px-4 py-3">{row.attendance_pct}%</td>
                       </tr>
                     ))}
                     {filteredSessionRows.length === 0 && (
                       <tr>
-                        <td colSpan={9} className="px-4 py-6 text-[var(--color-text-secondary)] text-center">
+                        <td colSpan={10} className="px-4 py-6 text-[var(--color-text-secondary)] text-center">
                           No sessions matched the current filters.
                         </td>
                       </tr>

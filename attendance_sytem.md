@@ -879,11 +879,11 @@ smart-attendance-system/
 {
   "status": "ok",
   "message": "تم تسجيل الحضور بنجاح",
-  "student_name": "محمد أحمد علي",
-  "student_name_en": "Mohamed Ahmed Ali",
+  "student_name": "طالب تجريبي 01",
+  "student_name_en": "Demo Student 01",
   "subject": "هندسة البرمجيات",
   "check_in_time": "2024-03-15T09:05:23Z",
-  "lcd_message": "Welcome Mohamed"
+  "lcd_message": "Welcome Student"
 }
 
 // ERROR - Not enrolled

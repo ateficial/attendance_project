@@ -3,13 +3,21 @@ primary_region = "ams"
 
 [build]
   dockerfile = "Dockerfile"
-  [build.args]
-    VITE_API_BASE_URL = "https://attend-pb-mohamed-260417.fly.dev"
+
+[env]
+  POCKETBASE_UPSTREAM = "attend-pb-mohamed-260417.internal:8090"
 
 [http_service]
   internal_port = 80
   force_https = true
   auto_start_machines = true
-  auto_stop_machines = "stop"
-  min_machines_running = 0
+  auto_stop_machines = "off"
+  min_machines_running = 1
   processes = ["app"]
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/ready"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"

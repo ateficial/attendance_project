@@ -1,0 +1,60 @@
+limit_req_zone $binary_remote_addr zone=portal_auth:10m rate=12r/m;
+map $uri $attendance_route {
+    default "page";
+    ~^/api/(health|ready)$ "health";
+    ~^/api/(custom/auth/(browser/login|login|refresh)|collections/portal_accounts/(request|confirm)-password-reset)$ "auth";
+    ~^/api/device/v1/ "device";
+    ~^/api/custom/admin/ "admin";
+    ~^/api/custom/ "portal";
+    ~^/api/ "other_api";
+}
+log_format attendance escape=json
+    '{"time":"$time_iso8601","request_id":"$request_id","route":"$attendance_route",'
+    '"method":"$request_method","status":$status,"latency_seconds":$request_time}';
+
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+    client_max_body_size 2m;
+    limit_req_status 429;
+    access_log /dev/stdout attendance;
+    error_log /dev/stderr crit;
+    add_header Referrer-Policy same-origin always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header X-Request-ID $request_id always;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Host $http_host;
+    proxy_set_header X-Request-ID $request_id;
+    proxy_hide_header Access-Control-Allow-Origin;
+    proxy_hide_header Access-Control-Allow-Credentials;
+    proxy_intercept_errors off;
+
+    location ~ ^/api/(custom/auth/browser/login|collections/portal_accounts/(request|confirm)-password-reset)$ {
+        limit_req zone=portal_auth burst=20 nodelay;
+        proxy_set_header Host $http_host;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Request-ID $request_id;
+        proxy_pass http://${POCKETBASE_UPSTREAM};
+    }
+    location ~ ^/api/custom/auth/(login|refresh|logout|me)$ { return 404; }
+    location /api/custom/ {
+        proxy_set_header Host $http_host;
+        proxy_set_header Authorization "";
+        proxy_set_header X-Request-ID $request_id;
+        proxy_pass http://${POCKETBASE_UPSTREAM};
+    }
+    location /api/device/v1/ { proxy_pass http://${POCKETBASE_UPSTREAM}; }
+    location = /api/health { proxy_pass http://${POCKETBASE_UPSTREAM}; }
+    location = /api/ready { proxy_pass http://${POCKETBASE_UPSTREAM}; }
+    location = /api { return 404; }
+    location /api/ { return 404; }
+    location = /_ { return 404; }
+    location /_/ { return 404; }
+    location = /release.json { expires -1; }
+    location / { try_files $uri $uri/ /index.html; }
+}

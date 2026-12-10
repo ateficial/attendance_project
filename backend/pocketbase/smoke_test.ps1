@@ -45,10 +45,20 @@ function Call-Api {
 $base = "http://127.0.0.1:8090"
 $results = @()
 
-$profLogin = Invoke-RestMethod -Method Post -Uri "$base/api/custom/auth/login" -ContentType "application/json" -Body '{"role":"professor","email":"ahmed.hassan@university.edu","password":"Professor@123"}'
-$studentLogin = Invoke-RestMethod -Method Post -Uri "$base/api/custom/auth/login" -ContentType "application/json" -Body '{"role":"student","email":"sara.mohamed.hassan@students.edu","password":"Student@123"}'
-$taLogin = Invoke-RestMethod -Method Post -Uri "$base/api/custom/auth/login" -ContentType "application/json" -Body '{"role":"ta","email":"ahmed.nasser.ta@university.edu","password":"TA@123"}'
-$adminLogin = Invoke-RestMethod -Method Post -Uri "$base/api/collections/_superusers/auth-with-password" -ContentType "application/json" -Body '{"identity":"admin@attendance.edu","password":"adminpassword123"}'
+function Login-Portal($Role, $Prefix) {
+    $identity = [Environment]::GetEnvironmentVariable($Prefix + "_EMAIL")
+    $password = [Environment]::GetEnvironmentVariable($Prefix + "_PASSWORD")
+    if (!$identity -or !$password) { throw "Set the smoke-test credentials for $Prefix." }
+    $body = @{ role = $Role; email = $identity; password = $password } | ConvertTo-Json -Compress
+    Invoke-RestMethod -Method Post -Uri "$base/api/custom/auth/login" -ContentType "application/json" -Body $body
+}
+
+$profLogin = Login-Portal "professor" "PB_FIXTURE_PROFESSOR"
+$studentLogin = Login-Portal "student" "PB_FIXTURE_STUDENT"
+$taLogin = Login-Portal "ta" "PB_FIXTURE_TA"
+if (!$env:PB_ADMIN_EMAIL -or !$env:PB_ADMIN_PASSWORD) { throw "Set PB_ADMIN_EMAIL and PB_ADMIN_PASSWORD." }
+$adminBody = @{ identity = $env:PB_ADMIN_EMAIL; password = $env:PB_ADMIN_PASSWORD } | ConvertTo-Json -Compress
+$adminLogin = Invoke-RestMethod -Method Post -Uri "$base/api/collections/_superusers/auth-with-password" -ContentType "application/json" -Body $adminBody
 
 $hProf = @{ Authorization = "Bearer $($profLogin.access_token)" }
 $hStudent = @{ Authorization = "Bearer $($studentLogin.access_token)" }

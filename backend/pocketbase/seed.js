@@ -1,10 +1,17 @@
-const crypto = require("crypto");
-
 const PB_URL = process.env.PB_URL || "http://127.0.0.1:8090";
-const ADMIN_EMAIL = "admin@attendance.edu";
-const ADMIN_PASSWORD = "adminpassword123";
+const ADMIN_EMAIL = process.env.PB_ADMIN_EMAIL;
+const ADMIN_PASSWORD = process.env.PB_ADMIN_PASSWORD;
+
+if (!ADMIN_EMAIL || !ADMIN_PASSWORD) {
+    throw new Error("Set PB_ADMIN_EMAIL and PB_ADMIN_PASSWORD for the local demo database.");
+}
 
 const seedData = require("./seed_data.json");
+const { semester, uid } = require("./pb_hooks/attendance-domain.js");
+const lateCounts = new Map();
+for (const mark of seedData.attendance_records) {
+    if (mark.status === "Late") lateCounts.set(mark.session_id, (lateCounts.get(mark.session_id) || 0) + 1);
+}
 
 // Define a strict order where basic entities come first.
 const INSERTION_ORDER = [
@@ -40,31 +47,21 @@ const STRIP_FIELDS_PASS1 = {
     students: ["registered_courses", "enrolled_subjects", "group_id"]
 };
 
-function normalizeIdentity(identity) {
-    return String(identity || "").trim().toLowerCase();
-}
-
-function hashPassword(identity, plainPassword) {
-    return crypto
-        .createHash("sha256")
-        .update(`${normalizeIdentity(identity)}::${String(plainPassword || "")}`)
-        .digest("hex");
-}
-
 function prepareRecord(collection, record) {
     const prepared = { ...record };
-
-    if ((collection === "professors" || collection === "students" || collection === "teaching_assistants") && !prepared.password_hash) {
-        if (!prepared.email || !prepared.password) {
-            throw new Error(
-                `Record ${collection}/${prepared.id} must include either password_hash or email + password`
-            );
-        }
-
-        prepared.password_hash = hashPassword(prepared.email, prepared.password);
+    for (const key of ["password", "password_hash", "session_pin", "session_passcode"]) {
+        delete prepared[key];
     }
-
-    delete prepared.password;
+    if (collection === "schedules") {
+        prepared.day_of_week = String(prepared.day_of_week || "").toLowerCase();
+        prepared.semester = semester(prepared.semester);
+        prepared.is_active = false;
+    }
+    if (collection === "students") {
+        prepared.rfid_card_id = uid(prepared.rfid_card_id || prepared.rfid_uid);
+        prepared.rfid_status = prepared.rfid_card_id ? (prepared.rfid_status || "active") : "inactive";
+    }
+    if (collection === "sessions") prepared.late_count = lateCounts.get(prepared.id) || 0;
     return prepared;
 }
 

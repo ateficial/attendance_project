@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { Toaster } from 'react-hot-toast';
@@ -6,6 +6,7 @@ import { setupChartDefaults } from './lib/chartDefaults';
 
 // Pages
 import Login from './pages/Login';
+import PasswordReset from './pages/PasswordReset';
 
 // Professor
 import ProfessorLayout from './pages/professor/ProfessorLayout';
@@ -76,6 +77,8 @@ export default function App() {
         <Routes>
           <Route path="/" element={<Navigate to="/login" replace />} />
           <Route path="/login" element={<Login />} />
+          <Route path="/forgot-password" element={<PasswordReset />} />
+          <Route path="/reset-password" element={<PasswordReset confirm />} />
 
           {/* Professor Routes */}
           <Route path="/professor" element={<ProtectedRoute allowedRole="professor"><ProfessorLayout /></ProtectedRoute>}>
@@ -125,11 +128,18 @@ export default function App() {
 }
 
 function ProtectedRoute({ children, allowedRole }) {
-  const { user, userType, loading } = useAuth();
+  const { user, userType, loading, connectionError, restore, i } = useAuth();
+  const location = useLocation();
 
-  if (loading) return null;
+  if (loading) return <main className="campus-main"><p className="campus-feedback" role="status">{i('loadingAccount')}</p></main>;
+  if (connectionError) return (
+    <main className="campus-main">
+      <p className="campus-feedback" role="alert">{i('networkError')}</p>
+      <button type="button" className="campus-text-link mt-3" onClick={restore}>{i('tryAgain')}</button>
+    </main>
+  );
 
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <Navigate to="/login" state={{ from: location }} replace />;
   if (allowedRole && userType !== allowedRole) {
     if (userType === 'professor') return <Navigate to="/professor" replace />;
     if (userType === 'student') return <Navigate to="/student" replace />;

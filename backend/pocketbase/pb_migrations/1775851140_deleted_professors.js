@@ -1,33 +1,7 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
-  let collection;
-  try {
-    collection = app.findCollectionByNameOrId("9c2c0gcxslsxxmu");
-  } catch (e) {
-    collection = new Collection({
-      id: "9c2c0gcxslsxxmu",
-      name: "professors",
-      type: "base",
-      system: false,
-      fields: [],
-      indexes: [],
-      listRule: "",
-      viewRule: "",
-      createRule: "",
-      updateRule: "",
-      deleteRule: ""
-    });
-  }
-
-  collection.name = "professors";
-  collection.type = "base";
-  collection.system = false;
-  collection.listRule = "@request.auth.collectionName = '_superusers' || (@request.auth.collectionName = 'professors' && id = @request.auth.id)";
-  collection.viewRule = "@request.auth.collectionName = '_superusers' || (@request.auth.collectionName = 'professors' && id = @request.auth.id)";
-  collection.createRule = "@request.auth.collectionName = '_superusers'";
-  collection.updateRule = "@request.auth.collectionName = '_superusers'";
-  collection.deleteRule = "@request.auth.collectionName = '_superusers'";
-  collection.fields = [
+  const schema = require("./pb_hooks/base-schema.js");
+  const fields = [
     {
       autogeneratePattern: "[a-z0-9]{15}",
       hidden: false,
@@ -58,14 +32,10 @@ migrate((app) => {
     { hidden: true, id: "profpassword01", max: 200, min: 4, name: "password", pattern: "", presentable: false, primaryKey: false, required: false, system: false, type: "text" },
     { hidden: true, id: "profpashash01", max: 200, min: 64, name: "password_hash", pattern: "", presentable: false, primaryKey: false, required: true, system: false, type: "text" }
   ];
-  collection.indexes = [
+  const indexes = [
     "CREATE UNIQUE INDEX idx_professors_national_id ON professors (national_id)",
     "CREATE UNIQUE INDEX idx_professors_email ON professors (email)",
     "CREATE UNIQUE INDEX idx_professors_rfid ON professors (rfid_uid) WHERE rfid_uid != ''"
   ];
-
-  return app.save(collection);
-}, (app) => {
-  const collection = app.findCollectionByNameOrId("9c2c0gcxslsxxmu");
-  return app.save(collection);
+  schema.applyBase(app, "professors", fields, indexes);
 })

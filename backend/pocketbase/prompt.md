@@ -10,7 +10,7 @@ You are working on a **Smart Attendance Management System** for a university (Th
 
 - **Backend**: PocketBase (local binary, port 8090), SQLite, JavaScript hooks (`*.pb.js` files in `pb_hooks/`)
 - **Frontend**: React 19, Vite 6, Tailwind CSS 4 (via `@tailwindcss/vite`), React Router 7, PocketBase JS SDK, Chart.js + react-chartjs-2, @dnd-kit
-- **Auth**: Admin uses PocketBase `_superusers`; Professors/Students use custom JWT via `POST /api/custom/auth/login` (returns `access_token` + `refresh_token`). JWT secret: `smart-attendance-jwt-v1`, access TTL: 30min, refresh TTL: 30 days
+- **Auth**: Admin uses PocketBase `_superusers`; Professors/Students use custom JWT via `POST /api/custom/auth/login` (returns `access_token` + `refresh_token`). JWT secret: `<retired-example-signing-key>`, access TTL: 30min, refresh TTL: 30 days
 - **Auth state**: stored in `localStorage` key `smart_attendance_auth_v1`
 - **API base**: `VITE_API_BASE_URL` or fallback `http://127.0.0.1:8090`
 - **Frontend port**: 3000 (Vite config)
@@ -321,7 +321,7 @@ Extend `POST /api/custom/auth/login` to handle `role: "ta"`:
 
 Update `backend/pocketbase/seed_data.json` and `seed.js` to include:
 
-1. **Seed 4 Teaching Assistants** with realistic Egyptian university names, emails in format `[name].ta@university.edu`, password `TA@123`, each assigned to 1–2 subjects (section type only).
+1. **Seed 4 teaching assistants** with synthetic names and example.invalid emails. Assign each to one or two section subjects.
 
 2. **Seed subjects with correct fields** matching the uploaded schedule images:
    - Level 1: English Language, Object Oriented Programming, Discrete Mathematics, Electronics, Structured Programming, Computer Science Fundamentals

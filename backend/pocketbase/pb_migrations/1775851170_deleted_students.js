@@ -1,33 +1,7 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
-  let collection;
-  try {
-    collection = app.findCollectionByNameOrId("n4ui4ywuipqs7rn");
-  } catch (e) {
-    collection = new Collection({
-      id: "n4ui4ywuipqs7rn",
-      name: "students",
-      type: "base",
-      system: false,
-      fields: [],
-      indexes: [],
-      listRule: "",
-      viewRule: "",
-      createRule: "",
-      updateRule: "",
-      deleteRule: ""
-    });
-  }
-
-  collection.name = "students";
-  collection.type = "base";
-  collection.system = false;
-  collection.listRule = "@request.auth.collectionName = '_superusers' || @request.auth.collectionName = 'professors'";
-  collection.viewRule = "@request.auth.collectionName = '_superusers' || @request.auth.collectionName = 'professors' || (@request.auth.collectionName = 'students' && id = @request.auth.id)";
-  collection.createRule = "@request.auth.collectionName = '_superusers'";
-  collection.updateRule = "@request.auth.collectionName = '_superusers'";
-  collection.deleteRule = "@request.auth.collectionName = '_superusers'";
-  collection.fields = [
+  const schema = require("./pb_hooks/base-schema.js");
+  const fields = [
     {
       autogeneratePattern: "[a-z0-9]{15}",
       hidden: false,
@@ -59,14 +33,10 @@ migrate((app) => {
     { hidden: false, id: "stustatusfld01", maxSelect: 1, name: "status", presentable: false, required: false, system: false, type: "select", values: ["Present", "Absent", "Excused"] },
     { hidden: true, id: "stupasshash001", max: 200, min: 64, name: "password_hash", pattern: "", presentable: false, primaryKey: false, required: true, system: false, type: "text" }
   ];
-  collection.indexes = [
+  const indexes = [
     "CREATE UNIQUE INDEX idx_students_national_id ON students (national_id)",
     "CREATE UNIQUE INDEX idx_students_email ON students (email)",
     "CREATE UNIQUE INDEX idx_students_rfid ON students (rfid_uid)"
   ];
-
-  return app.save(collection);
-}, (app) => {
-  const collection = app.findCollectionByNameOrId("n4ui4ywuipqs7rn");
-  return app.save(collection);
+  schema.applyBase(app, "students", fields, indexes);
 })

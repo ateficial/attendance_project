@@ -5,16 +5,15 @@ import RoleLayoutShell from '../../components/layout/RoleLayoutShell';
 import { useAuth } from '../../hooks/useAuth';
 import { getTARecentAttendance, getTADashboardStats, getTASubjects } from '../../lib/apiClient';
 
-const navLinks = [
-  { to: '/ta', label: 'Overview', icon: 'dashboard', end: true },
-  { to: '/ta/subjects', label: 'My Subjects', icon: 'menu_book' },
-  { to: '/ta/attendance', label: 'Attendance Sheets', icon: 'fact_check' },
-  { to: '/ta/reports', label: 'Reports', icon: 'bar_chart' },
-  { to: '/ta/profile', label: 'Profile', icon: 'person' },
-];
-
 export default function TALayout() {
-  const { user, logout, toggleLang, lang } = useAuth();
+  const { user, logout, toggleLang, lang, i } = useAuth();
+  const navLinks = [
+    { to: '/ta', label: i('campusOverview'), icon: 'dashboard', end: true },
+    { to: '/ta/subjects', label: i('campusSubjects'), icon: 'menu_book' },
+    { to: '/ta/attendance', label: i('attendanceSheets'), icon: 'fact_check' },
+    { to: '/ta/reports', label: i('campusReports'), icon: 'bar_chart' },
+    { to: '/ta/profile', label: i('profile'), icon: 'person' },
+  ];
   const navigate = useNavigate();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -51,8 +50,8 @@ export default function TALayout() {
     };
   }, []);
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    if (!(await logout())) return;
     navigate('/login', { replace: true });
   };
 
@@ -97,8 +96,8 @@ export default function TALayout() {
   return (
     <RoleLayoutShell
       role="ta"
-      brandTitle="Smart Attendance"
-      roleLabel="TA Portal"
+      brandTitle={i('appName')}
+      roleLabel={i('teachingAssistant')}
       initials={initials}
       userName={user?.name || user?.name_en || 'Teaching Assistant'}
       userMeta={user?.email || 'Section Staff'}
@@ -106,7 +105,7 @@ export default function TALayout() {
       onLogout={handleLogout}
       searchTerm={searchTerm}
       onSearchTermChange={setSearchTerm}
-      searchPlaceholder="Search sections and students"
+      searchPlaceholder={i('campusSearchPortal')}
       searchResults={filteredSearchItems}
       onSearchSelect={(item) => {
         setSearchTerm('');
@@ -125,13 +124,13 @@ export default function TALayout() {
       profileItems={[
         {
           key: 'profile',
-          label: 'Profile',
+          label: i('profile'),
           icon: 'person',
           onClick: () => navigate('/ta/profile'),
         },
         {
           key: 'logout',
-          label: 'Logout',
+          label: i('logout'),
           icon: 'logout',
           onClick: handleLogout,
           danger: true,

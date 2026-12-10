@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import pb from '../../lib/pb';
+import { adminCollection } from '../../lib/adminCollection';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
 import Card, { CardBody, CardHeader } from '../../components/ui/Card';
@@ -30,7 +30,7 @@ export default function AdminRooms() {
     setLoading(true);
     setError('');
     try {
-      const res = await pb.collection('rooms').getList(1, 100, { sort: 'room_code' });
+      const res = await adminCollection('rooms').getList(1, 100, { sort: 'room_code' });
       setRooms(res.items);
     } catch (err) {
       setError('Failed to load rooms.');
@@ -46,7 +46,7 @@ export default function AdminRooms() {
     setError('');
 
     try {
-      await pb.collection('rooms').create({
+      await adminCollection('rooms').create({
         room_code: form.room_code.trim(),
         building: form.building.trim(),
         capacity: Number(form.capacity),
@@ -66,7 +66,7 @@ export default function AdminRooms() {
 
   async function handleDeleteRoom(roomId) {
     try {
-      await pb.collection('rooms').delete(roomId);
+      await adminCollection('rooms').delete(roomId);
       await loadRooms();
     } catch (err) {
       setError('Failed to delete room.');

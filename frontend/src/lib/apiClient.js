@@ -1,13 +1,7 @@
-import { clearAuthSession, readAuthSession, writeAuthSession } from "./authStore";
-import pb from "./pb";
-import * as XLSX from "xlsx";
-import jsPDF from "jspdf";
-import autoTable from "jspdf-autotable";
+import reportFontUrl from "../assets/fonts/Amiri-Regular.ttf?url";
 
-const DEFAULT_API_BASE_URL = import.meta.env.DEV
-  ? window.location.origin
-  : `http://${window.location.hostname}:8090`;
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, "");
+const API_BASE_URL = window.location.origin;
+let csrfToken = "";
 
 export class ApiError extends Error {
   constructor(message, status, code, payload) {
@@ -19,140 +13,33 @@ export class ApiError extends Error {
   }
 }
 
-function buildUrl(path, params) {
-  const url = new URL(path, API_BASE_URL);
-  if (params && typeof params === "object") {
-    Object.entries(params).forEach(([key, value]) => {
-      if (value === undefined || value === null || value === "") return;
-      url.searchParams.set(key, String(value));
-    });
-  }
-  return url.toString();
-}
-
-function getMessage(payload, fallbackMessage) {
-  if (!payload || typeof payload !== "object") return fallbackMessage;
-  return payload.message || payload.error || fallbackMessage;
-}
-
-function getCode(payload, fallbackCode) {
-  if (!payload || typeof payload !== "object") return fallbackCode;
-  return payload.code || fallbackCode;
-}
-
-function getTokenPayload(payload) {
-  if (!payload || typeof payload !== "object") return null;
-  if (payload.access_token && payload.refresh_token) return payload;
-  if (payload.data && payload.data.access_token && payload.data.refresh_token) return payload.data;
-  return null;
-}
-
-async function parseResponsePayload(response) {
-  const text = await response.text();
-  if (!text) return null;
-  try {
-    return JSON.parse(text);
-  } catch (error) {
-    return { message: text };
-  }
-}
-
-function updateSessionTokens(tokenPayload) {
-  const session = readAuthSession();
-  if (!session) return;
-
-  const now = Date.now();
-  const expiresIn = Number(tokenPayload.expires_in || 0);
-  const refreshExpiresIn = Number(tokenPayload.refresh_expires_in || 0);
-
-  const nextSession = {
-    ...session,
-    access_token: tokenPayload.access_token,
-    refresh_token: tokenPayload.refresh_token,
-    token_type: tokenPayload.token_type || "Bearer",
-    expires_in: expiresIn,
-    refresh_expires_in: refreshExpiresIn,
-    token_expires_at: expiresIn > 0 ? now + expiresIn * 1000 : null,
-    refresh_expires_at: refreshExpiresIn > 0 ? now + refreshExpiresIn * 1000 : null,
-  };
-
-  writeAuthSession(nextSession);
-}
-
-async function refreshAccessToken() {
-  const session = readAuthSession();
-  if (!session || !session.refresh_token) return false;
-
-  const refreshResponse = await fetch(buildUrl("/api/custom/auth/refresh"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refresh_token: session.refresh_token }),
-  });
-
-  const payload = await parseResponsePayload(refreshResponse);
-  if (!refreshResponse.ok) {
-    if (session.role !== "admin") {
-      clearAuthSession();
-    }
-    return false;
-  }
-
-  const tokenPayload = getTokenPayload(payload);
-  if (!tokenPayload) return false;
-  updateSessionTokens(tokenPayload);
-  return true;
-}
-
 async function request(path, options = {}) {
-  const {
-    method = "GET",
-    params,
-    body,
-    headers = {},
-    requiresAuth = true,
-    retryOn401 = true,
-  } = options;
-
-  const session = readAuthSession();
-  const requestHeaders = {
-    "Content-Type": "application/json",
-    ...headers,
-  };
-
-  if (requiresAuth) {
-    const bearerToken = session?.access_token || session?.pb_token || pb?.authStore?.token;
-    if (bearerToken) {
-      requestHeaders.Authorization = `Bearer ${bearerToken}`;
-    }
+  const { method = "GET", params, body, requiresAuth = true } = options;
+  const url = new URL(path, API_BASE_URL);
+  for (const [key, value] of Object.entries(params || {})) {
+    if (value !== undefined && value !== null && value !== "") url.searchParams.set(key, String(value));
   }
-
-  const response = await fetch(buildUrl(path, params), {
+  const headers = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (csrfToken && method !== "GET") headers["X-Attendance-CSRF"] = csrfToken;
+  const response = await fetch(url, {
     method,
-    headers: requestHeaders,
+    headers,
+    credentials: "same-origin",
     body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(15000),
   });
-
-  const payload = await parseResponsePayload(response);
-
+  const content = await response.text();
+  let payload = null;
+  if (content && response.headers.get("content-type")?.includes("application/json")) payload = JSON.parse(content);
   if (!response.ok) {
-    if (response.status === 401 && requiresAuth && retryOn401 && session?.refresh_token) {
-      const refreshed = await refreshAccessToken();
-      if (refreshed) {
-        return request(path, {
-          ...options,
-          retryOn401: false,
-        });
-      }
+    if (response.status === 401 && requiresAuth) {
+      csrfToken = "";
+      window.dispatchEvent(new Event("attendance-session-ended"));
     }
-
-    throw new ApiError(
-      getMessage(payload, `Request failed with status ${response.status}`),
-      response.status,
-      getCode(payload, "REQUEST_FAILED"),
-      payload
-    );
+    throw new ApiError(payload?.message || `Request failed with status ${response.status}`,
+      response.status, payload?.code, payload);
   }
-
   return payload;
 }
 
@@ -160,41 +47,40 @@ export function getApiBaseUrl() {
   return API_BASE_URL;
 }
 
-export async function loginWithCustomAuth(role, email, password) {
-  const payload = await request("/api/custom/auth/login", {
-    method: "POST",
-    requiresAuth: false,
-    body: { role, email, password },
+export async function loginWithCustomAuth(role, email, password, remember) {
+  const data = await request("/api/custom/auth/browser/login", {
+    method: "POST", requiresAuth: false, body: { role, email, password, remember },
   });
+  csrfToken = data.csrf;
+  return data.user;
+}
 
-  const tokenPayload = getTokenPayload(payload);
-  if (!tokenPayload || !payload.user) {
-    throw new ApiError("Invalid auth response", 500, "INVALID_AUTH_RESPONSE", payload);
-  }
-
-  const now = Date.now();
-  const session = {
-    role,
-    user: payload.user,
-    access_token: tokenPayload.access_token,
-    refresh_token: tokenPayload.refresh_token,
-    token_type: tokenPayload.token_type || "Bearer",
-    expires_in: Number(tokenPayload.expires_in || 0),
-    refresh_expires_in: Number(tokenPayload.refresh_expires_in || 0),
-    token_expires_at: tokenPayload.expires_in ? now + Number(tokenPayload.expires_in) * 1000 : null,
-    refresh_expires_at: tokenPayload.refresh_expires_in ? now + Number(tokenPayload.refresh_expires_in) * 1000 : null,
-  };
-
-  writeAuthSession(session);
-  return session;
+export async function revokeCustomSession() {
+  await request("/api/custom/auth/browser/logout", { method: "POST", requiresAuth: false });
+  csrfToken = "";
 }
 
 export async function fetchCurrentUser() {
-  const payload = await request("/api/custom/auth/me", {
-    method: "GET",
-    requiresAuth: true,
+  const data = await request("/api/custom/auth/browser/me", { requiresAuth: false });
+  csrfToken = data.csrf;
+  return data.user;
+}
+
+export function requestPasswordReset(email) {
+  return request("/api/collections/portal_accounts/request-password-reset", {
+    method: "POST", requiresAuth: false, body: { email },
   });
-  return payload?.data?.user || null;
+}
+
+export function confirmPasswordReset(token, password, passwordConfirm) {
+  return request("/api/collections/portal_accounts/confirm-password-reset", {
+    method: "POST", requiresAuth: false, body: { token, password, passwordConfirm },
+  });
+}
+
+export async function adminRecords(collection, options = {}) {
+  const result = await request("/api/custom/admin/records/" + collection, options);
+  return result?.data;
 }
 
 export async function getProfessorCourses(professorId) {
@@ -267,10 +153,11 @@ export async function getAttendanceReport({ sessionId, subjectId, dateFrom, date
   });
 }
 
-export async function bulkMarkAttendance(sessionId, status, studentIds) {
+export async function bulkMarkAttendance(sessionId, status, studentIds, reason) {
   const payloadBody = {
     session_id: sessionId,
     status,
+    reason,
   };
 
   if (Array.isArray(studentIds) && studentIds.length > 0) {
@@ -284,13 +171,14 @@ export async function bulkMarkAttendance(sessionId, status, studentIds) {
   return payload?.data || null;
 }
 
-export async function markAttendance(sessionId, studentId, status) {
+export async function markAttendance(sessionId, studentId, status, reason) {
   const payload = await request("/api/custom/record-attendance", {
     method: "POST",
     body: {
       session_id: sessionId,
       student_id: studentId,
       status,
+      reason,
     },
   });
   return payload?.data || payload;
@@ -361,10 +249,10 @@ export async function getAdminSchedule(level, semester, academic_year) {
   return payload?.data || { entries: [], grid: {} };
 }
 
-export async function saveAdminSchedule(entries) {
+export async function saveAdminSchedule(scope, entries, baseVersionId) {
   const payload = await request("/api/custom/admin/schedule/save", {
     method: "POST",
-    body: { entries },
+    body: { ...scope, entries, base_version_id: baseVersionId },
   });
   return payload?.data || payload;
 }
@@ -391,6 +279,18 @@ export async function updateAdminStudent(id, body) {
     body,
   });
   return payload?.data || payload;
+}
+
+export async function lookupFaceStudent(field, value) {
+  const payload = await request("/api/custom/admin/face-enrollment/lookup", {
+    method: "POST", body: { field, value },
+  });
+  return payload.data.student;
+}
+
+export async function issueFaceEnrollment(body) {
+  const payload = await request("/api/custom/admin/face-enrollment", { method: "POST", body });
+  return payload.data;
 }
 
 export async function getAdminTAs() {
@@ -467,7 +367,8 @@ function exportDateStamp() {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function exportToExcel(data, columns, filename = "attendance-export") {
+export async function exportToExcel(data, columns, filename = "attendance-export") {
+  const XLSX = await import("xlsx");
   const normalizedColumns = normalizeColumns(columns, data);
   const exportRows = toExportRows(data, normalizedColumns);
 
@@ -497,7 +398,26 @@ export function exportToExcel(data, columns, filename = "attendance-export") {
   XLSX.writeFile(workbook, `${filename}-${exportDateStamp()}.xlsx`);
 }
 
-export function exportToPDF(data, arg2, arg3, arg4, arg5) {
+let reportFont;
+function loadReportFont() {
+  if (!reportFont) {
+    reportFont = fetch(reportFontUrl).then(async (response) => {
+      if (!response.ok) throw new Error("Could not load the report font");
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < bytes.length; offset += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+      }
+      return btoa(binary);
+    }).catch((error) => {
+      reportFont = null;
+      throw error;
+    });
+  }
+  return reportFont;
+}
+
+export async function exportToPDF(data, arg2, arg3, arg4, arg5) {
   // Backward compatible argument parser:
   // 1) legacy: exportToPDF(rows, title, columns, filename, meta)
   // 2) spec:   exportToPDF(rows, columns, title, meta, filename)
@@ -519,22 +439,36 @@ export function exportToPDF(data, arg2, arg3, arg4, arg5) {
   }
 
   const normalizedColumns = normalizeColumns(columns, data);
+  const rtl = /[\u0600-\u06ff]/.test(title);
+  if (rtl) normalizedColumns.reverse();
   const headers = normalizedColumns.map((column) => column.label);
   const body = (data || []).map((row) => normalizedColumns.map((column) => row?.[column.key] ?? ""));
 
+  const [{ default: jsPDF }, { default: autoTable }, font] = await Promise.all([
+    import("jspdf"), import("jspdf-autotable"), loadReportFont(),
+  ]);
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
+  doc.addFileToVFS("Amiri-Regular.ttf", font);
+  doc.addFont("Amiri-Regular.ttf", "Amiri", "normal");
+  doc.setFont("Amiri");
   const pageWidth = doc.internal.pageSize.getWidth();
 
   doc.setFontSize(14);
   doc.text("Higher Future Institute for Specialized Technological Studies", 40, 44);
   doc.setFontSize(12);
-  doc.text(title || "Attendance Report", 40, 66);
+  doc.text(title || "Attendance Report", rtl ? pageWidth - 40 : 40, 66, { align: rtl ? "right" : "left" });
 
   const metaEntries = Object.entries(meta || {}).filter(([, value]) => value !== undefined && value !== null && value !== "");
   let metaY = 84;
   doc.setFontSize(10);
   for (const [key, value] of metaEntries) {
-    doc.text(`${key}: ${value}`, 40, metaY);
+    if (rtl) {
+      const label = `${key}:`;
+      doc.text(label, pageWidth - 40, metaY, { align: "right" });
+      doc.text(String(value), pageWidth - 46 - doc.getTextWidth(label), metaY, { align: "right" });
+    } else {
+      doc.text(`${key}: ${value}`, 40, metaY);
+    }
     metaY += 14;
   }
 
@@ -543,14 +477,19 @@ export function exportToPDF(data, arg2, arg3, arg4, arg5) {
     head: [headers],
     body,
     styles: {
+      font: "Amiri",
       fontSize: 9,
       cellPadding: 6,
       overflow: "linebreak",
+      halign: rtl ? "right" : "left",
     },
     headStyles: {
       fillColor: [10, 15, 30],
       textColor: [255, 255, 255],
-      fontStyle: "bold",
+      fontStyle: "normal",
+    },
+    didParseCell({ cell }) {
+      if (/[\u0600-\u06ff]/.test(cell.text.join(" "))) cell.styles.halign = "right";
     },
     alternateRowStyles: {
       fillColor: [246, 248, 252],

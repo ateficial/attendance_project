@@ -8,18 +8,17 @@ export default defineConfig({
     tailwindcss(),
   ],
   server: {
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:8090',
-        changeOrigin: true,
-        ws: true,
+        target: process.env.ATTENDANCE_DEV_POCKETBASE || 'http://127.0.0.1:8090',
+        changeOrigin: false,
       }
     }
   },
   preview: {
-    host: '0.0.0.0',
+    host: '127.0.0.1',
     port: 3000,
   }
 })

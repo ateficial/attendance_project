@@ -1,33 +1,7 @@
 /// <reference path="../pb_data/types.d.ts" />
 migrate((app) => {
-  let collection;
-  try {
-    collection = app.findCollectionByNameOrId("wnmb27lz8cyxhr6");
-  } catch (e) {
-    collection = new Collection({
-      id: "wnmb27lz8cyxhr6",
-      name: "rooms",
-      type: "base",
-      system: false,
-      fields: [],
-      indexes: [],
-      listRule: "",
-      viewRule: "",
-      createRule: "",
-      updateRule: "",
-      deleteRule: ""
-    });
-  }
-
-  collection.name = "rooms";
-  collection.type = "base";
-  collection.system = false;
-  collection.listRule = "@request.auth.id != ''";
-  collection.viewRule = "@request.auth.id != ''";
-  collection.createRule = "@request.auth.collectionName = '_superusers'";
-  collection.updateRule = "@request.auth.collectionName = '_superusers'";
-  collection.deleteRule = "@request.auth.collectionName = '_superusers'";
-  collection.fields = [
+  const schema = require("./pb_hooks/base-schema.js");
+  const fields = [
     {
       autogeneratePattern: "[a-z0-9]{15}",
       hidden: false,
@@ -48,12 +22,8 @@ migrate((app) => {
     { hidden: false, id: "roomtypefld001", maxSelect: 1, name: "room_type", presentable: false, required: false, system: false, type: "select", values: ["Classroom", "Lab", "Lecture Hall"] },
     { hidden: false, id: "roomequipfld01", maxSize: 2000000, name: "equipment", presentable: false, required: false, system: false, type: "json" }
   ];
-  collection.indexes = [
+  const indexes = [
     "CREATE UNIQUE INDEX idx_rooms_room_code ON rooms (room_code)"
   ];
-
-  return app.save(collection);
-}, (app) => {
-  const collection = app.findCollectionByNameOrId("wnmb27lz8cyxhr6");
-  return app.save(collection);
+  schema.applyBase(app, "rooms", fields, indexes);
 })

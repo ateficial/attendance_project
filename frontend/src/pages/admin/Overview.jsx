@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
-import pb from '../../lib/pb';
+import { adminCollection } from '../../lib/adminCollection';
 import { useRealtimePulse } from '../../hooks/useRealtimePulse';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
@@ -32,8 +32,8 @@ export default function Overview() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
-  async function countCollection(name, filter) {
-    const result = await pb.collection(name).getList(1, 1, filter ? { filter } : undefined);
+  async function countCollection(name, status) {
+    const result = await adminCollection(name).getList(1, 1, { status });
     return Number(result?.totalItems || 0);
   }
 
@@ -48,8 +48,8 @@ export default function Overview() {
         countCollection('students'),
         countCollection('professors'),
         countCollection('teaching_assistants'),
-        countCollection('sessions', 'status~"open" || status~"Open" || status~"active" || status~"Active"'),
-        pb.collection('sessions').getList(1, 10, {
+        countCollection('sessions', 'Active'),
+        adminCollection('sessions').getList(1, 10, {
           sort: '-start_time',
           expand: 'schedule_id,schedule_id.subject_id,schedule_id.professor_id,schedule_id.ta_id,schedule_id.room_id',
         }),

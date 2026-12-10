@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:net";
+
+const [base, credentialsPath] = process.argv.slice(2);
+assert.match(base || "", /^http:\/\/127\.0\.0\.1:\d+$/);
+const credentials = JSON.parse(readFileSync(credentialsPath, "utf8").replace(/^\uFEFF/, ""));
+assert.match(credentials.identity, /@example\.invalid$/);
+const browser = "/api/custom/auth/browser/";
+const records = "/api/custom/admin/records/";
+const path = (name) => "/api/collections/" + name + "/records";
+const authCollection = "/api/collections/portal_accounts/";
+
+async function request(url, { method = "GET", body, cookie, csrf, bearer, origin = base, operation } = {}) {
+    const headers = { Origin: origin };
+    if (cookie) headers.Cookie = cookie;
+    if (csrf) headers["X-Attendance-CSRF"] = csrf;
+    if (bearer) headers.Authorization = "Bearer " + bearer;
+    if (operation) headers["Idempotency-Key"] = operation;
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    const response = await fetch(base + url, { method, headers, body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10000) });
+    const text = await response.text();
+    return { status: response.status, headers: response.headers, body: text ? JSON.parse(text) : null };
+}
+
+function check(response, status, label) {
+    assert.equal(response.status, status, label + " " + (response.body?.code || response.body?.message || "") +
+        " " + Object.keys(response.body?.data || {}).join(","));
+    return response.body;
+}
+
+const native = check(await request("/api/collections/_superusers/auth-with-password", {
+    method: "POST", body: credentials,
+}), 200, "Fixture operator").token;
+async function create(name, body) {
+    return check(await request(path(name), { method: "POST", body, bearer: native }), 200, "Create " + name);
+}
+
+const password = randomBytes(18).toString("base64url");
+const subject = await create("subjects", { name_en: "Browser Fixture", name_ar: "اختبار", department: "Test",
+    code: "P301", subject_code: "P301", level: 1 });
+const tokenSet = {};
+for (const [index, role, collection] of [
+    [1, "professor", "professors"], [2, "ta", "teaching_assistants"], [3, "student", "students"], [4, "admin", null],
+]) {
+    const email = "browser-" + role + "@example.invalid";
+    const name = "Browser " + role;
+    const profile = collection ? await create(collection, role === "ta" ? { email, name, status: "active", assigned_subjects: [subject.id] } : {
+        email, name_en: name, name_ar: "اختبار", national_id: String(90000000000100 + index), department: "Test",
+        ...(role === "student" ? { faculty: "Test", major: "Test", level: "1", enrollment_status: "Active" } : {}),
+    }) : null;
+    await create("portal_accounts", {
+        email, role, password, passwordConfirm: password, ...(profile ? { [role + "_profile"]: profile.id } : {}),
+    });
+    const response = await request(browser + "login", {
+        method: "POST", body: { role, email, password, remember: role === "admin" },
+    });
+    const session = check(response, 200, "Sign in " + role);
+    assert.equal(session.user.role, role);
+    assert.ok(!session.access_token && !session.refresh_token);
+    assert.match(session.csrf, /^[a-f0-9]{64}$/);
+    const setCookie = response.headers.get("set-cookie");
+    assert.match(setCookie, /^__Host-attendance=at_[A-Za-z0-9]{64}; Path=\/; Secure; HttpOnly; SameSite=Strict/);
+    assert.equal(setCookie.includes("Max-Age=604800"), role === "admin");
+    const active = { cookie: setCookie.split(";")[0], csrf: session.csrf, email, role };
+    assert.equal(check(await request(browser + "me", active), 200, "Restore " + role).user.id, session.user.id);
+    tokenSet[role] = active;
+}
+const admin = tokenSet.admin;
+const student = tokenSet.student;
+const roomBody = { room_code: "BROWSER-FIXTURE", building: "Test", capacity: 20, room_type: "Classroom", equipment: [] };
+const createRoom = { method: "POST", body: roomBody };
+assert.ok([401, 403].includes((await request(records + "rooms", { ...createRoom, cookie: admin.cookie })).status));
+assert.ok([401, 403].includes((await request(records + "rooms", { ...admin, ...createRoom, origin: "https://example.invalid" })).status));
+assert.ok([401, 403].includes((await request(records + "rooms", { ...student, ...createRoom })).status));
+const room = check(await request(records + "rooms", { ...admin, ...createRoom }), 201, "Create room as app administrator").data;
+assert.ok(check(await request(records + "rooms?page=1&perPage=10&sort=room_code", admin), 200, "Read admin room list")
+    .data.items.some((row) => row.id === room.id));
+check(await request(records + "sessions?status=Active&sort=-start_time&expand=schedule_id.subject_id", admin), 200,
+    "Read operational session list");
+check(await request(records + "rooms/" + room.id, { ...admin, method: "DELETE" }), 204, "Delete unassigned test room");
+check(await request(records + "portal_accounts", admin), 404, "Exclude infrastructure collections");
+
+const enrollmentPath = "/api/custom/admin/face-enrollment";
+const lookup = (field, value, account = admin) => request(enrollmentPath + "/lookup", {
+    ...account, method: "POST", body: { field, value },
+});
+const issue = (body, account = admin) => request(enrollmentPath, { ...account, method: "POST", body });
+const exchange = (code, action, operation = undefined) => request("/api/device/v1/face-enrollment", {
+    method: "POST", body: { code, action }, operation,
+});
+check(await lookup("email", student.email, student), 401, "Students cannot look up enrollment matches");
+const existing = check(await lookup("email", student.email.toUpperCase()), 200, "Find existing student by email").data.student;
+assert.equal(existing.name, "Browser student");
+check(await issue({ student_id: existing.id }, student), 401, "Students cannot issue face codes");
+check(await issue({ student_id: existing.id }, tokenSet.professor), 401, "Professors cannot issue face codes");
+check(await issue({ student_id: existing.id }, { cookie: admin.cookie }), 401, "Face issuance requires CSRF protection");
+check(await issue({ student_id: existing.id }, { bearer: native }), 401, "Require the portal admin account");
+assert.equal(check(await lookup("student_id_number", "900-FACE-3"), 200, "Detect a new student").data.student, null);
+const details = { name_en: "New Face Student", name_ar: "طالب جديد", student_id_number: "900-FACE-3",
+    email: "new-face@example.invalid", national_id: "90000000000999", faculty: "Test", major: "Test", level: "3" };
+const newGrant = check(await issue({ student: details }), 201, "Create a Level 3 student and grant enrollment").data;
+assert.equal(newGrant.student.level, "3");
+assert.equal(newGrant.student.major, details.major);
+check(await issue({ student: { ...details, email: details.email.toUpperCase() } }), 409, "Reject duplicate student creation");
+assert.equal(check(await lookup("student_id_number", details.student_id_number), 200, "Find the newly created student").data.student.id,
+    newGrant.student.id);
+const replaced = check(await issue({ student_id: existing.id }), 201, "Grant enrollment to an existing record").data;
+const approved = check(await issue({ student_id: existing.id }), 201, "Replace the previous enrollment code").data;
+check(await exchange(replaced.code, "inspect"), 403, "Invalidate the replaced code");
+assert.equal(check(await exchange(approved.code, "inspect"), 200, "Inspect admin-authorized enrollment").data.student.id, existing.id);
+const operation = randomBytes(16).toString("hex");
+check(await exchange(approved.code, "complete"), 400, "Require a completion key");
+check(await exchange(approved.code, "complete", operation), 200, "Complete face registration");
+check(await exchange(approved.code, "complete", operation), 200, "Retry the same face completion");
+check(await exchange(approved.code, "complete", randomBytes(16).toString("hex")), 403, "Reject a second completion");
+check(await exchange(approved.code, "inspect"), 403, "Reject inspecting a consumed code");
+console.log("PASS admin-only camera enrollment, current and new students, duplicate checks and one-time codes");
+
+const scope = { level: "1", semester: "first", academic_year: "2030-2031" };
+const draft = check(await request("/api/custom/admin/schedule/save", {
+    ...admin, method: "POST", body: { ...scope, entries: [], base_version_id: "" },
+}), 200, "Save a draft as an app administrator").data.version_id;
+const draftView = check(await request("/api/custom/admin/schedule?" + new URLSearchParams(scope), admin), 200, "Read app admin draft");
+assert.equal(draftView.data.draft_version_id, draft);
+check(await request("/api/custom/admin/schedule/publish", {
+    ...admin, method: "POST", body: { version_id: draft },
+}), 200, "Publish a draft as an app administrator");
+assert.notEqual((await request(path("rooms"), admin)).status, 200);
+check(await request(browser + "login", { method: "POST", origin: "https://example.invalid",
+    body: { role: "admin", email: admin.email, password } }), 403, "Reject foreign login");
+check(await request(browser + "login", { method: "POST",
+    body: { role: "admin", email: credentials.identity, password: credentials.password } }), 401, "Separate app admin credentials");
+check(await request(browser + "logout", { ...admin, method: "POST" }), 204, "Revoke app admin cookie");
+check(await request(browser + "me", admin), 401, "Verify cookie revocation");
+console.log("PASS four roles, cookie lifetimes, native separation, CSRF and admin room controls");
+
+const inbox = [];
+const mailCommands = [];
+const mail = createServer((stream) => {
+    let buffer = "";
+    let dataMode = false;
+    let message = "";
+    stream.setEncoding("utf8");
+    stream.write("220 fixture.local ESMTP\r\n");
+    stream.on("data", (chunk) => {
+        buffer += chunk;
+        while (buffer.includes("\r\n")) {
+            const end = buffer.indexOf("\r\n");
+            const line = buffer.slice(0, end);
+            buffer = buffer.slice(end + 2);
+            if (!dataMode) mailCommands.push(line.split(" ")[0]);
+            if (dataMode) {
+                if (line === ".") { inbox.push(message); stream.write("250 queued\r\n"); dataMode = false; }
+                else message += line + "\r\n";
+            } else if (line.startsWith("DATA")) {
+                dataMode = true;
+                message = "";
+                stream.write("354 send message\r\n");
+            } else if (line.startsWith("QUIT")) stream.end("221 bye\r\n");
+            else stream.write("250 fixture.local\r\n");
+        }
+    });
+});
+await new Promise((resolve) => mail.listen(0, "127.0.0.1", resolve));
+try {
+    const settings = check(await request("/api/settings", { method: "PATCH", bearer: native, body: {
+        meta: { appURL: base, senderName: "Fixture", senderAddress: "fixture@example.invalid" },
+        smtp: { enabled: true, host: "127.0.0.1", port: mail.address().port, tls: false },
+    } }), 200, "Enable loopback SMTP");
+    assert.equal(settings.smtp.enabled, true);
+    assert.equal(settings.smtp.port, mail.address().port);
+    const resetRequest = (email) => request(authCollection + "request-password-reset", { method: "POST", body: { email } });
+    check(await resetRequest("no-account@example.invalid"), 204, "Generic missing-account response");
+    check(await resetRequest(student.email), 204, "Request reset");
+    for (let i = 0; i < 120 && !inbox.length; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(inbox.length, 1, "Send a link only to the existing account. SMTP commands: " + mailCommands.join(", "));
+    const link = inbox[0].replace(/=\r\n/g, "").replace(/=3D/g, "=").match(/\/reset-password#token=([\w.-]+)/);
+    assert.ok(link, "The reset email points to the portal");
+    const newPassword = randomBytes(18).toString("base64url");
+    const confirm = () => request(authCollection + "confirm-password-reset", { method: "POST",
+        body: { token: link[1], password: newPassword, passwordConfirm: newPassword } });
+    check(await confirm(), 204, "Confirm password reset");
+    check(await confirm(), 400, "Reject reset token reuse");
+    check(await request(browser + "me", student), 401, "Reset invalidates existing sessions");
+    check(await request(browser + "login", { method: "POST", body: {
+        role: "student", email: student.email, password: newPassword,
+    } }), 200, "Sign in with the new password");
+    console.log("PASS reset email routing, single use, and session revocation");
+} finally {
+    mail.close();
+}

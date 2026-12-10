@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import pb from "../../lib/pb";
+import { adminCollection } from "../../lib/adminCollection";
 import {
   getAdminSchedule,
   publishScheduleVersion,
   saveAdminSchedule,
 } from "../../lib/apiClient";
 import Skeleton from "../../components/ui/Skeleton";
+import { useAuth } from "../../hooks/useAuth";
 
 const DAY_OPTIONS = [
   { value: "sunday", label: "Sunday" },
@@ -14,6 +15,8 @@ const DAY_OPTIONS = [
   { value: "tuesday", label: "Tuesday" },
   { value: "wednesday", label: "Wednesday" },
   { value: "thursday", label: "Thursday" },
+  { value: "friday", label: "Friday" },
+  { value: "saturday", label: "Saturday" },
 ];
 
 const SLOT_OPTIONS = [
@@ -30,20 +33,23 @@ const SLOT_OPTIONS = [
 const SEMESTER_OPTIONS = [
   { value: "first", label: "First" },
   { value: "second", label: "Second" },
-  { value: "summer", label: "Summer" },
 ];
 
+function cairoYearAndMonth() {
+  return Object.fromEntries(new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Cairo", year: "numeric", month: "numeric",
+  }).formatToParts().map((part) => [part.type, Number(part.value)]));
+}
+
 function currentSemester() {
-  const month = new Date().getMonth() + 1;
+  const { month } = cairoYearAndMonth();
   return month >= 2 && month <= 8 ? "second" : "first";
 }
 
 function currentAcademicYear() {
-  const now = new Date();
-  const month = now.getMonth() + 1;
-  const year = now.getFullYear();
+  const { year, month } = cairoYearAndMonth();
   const startYear = month >= 9 ? year : year - 1;
-  return `${startYear}-${startYear + 1}`;
+  return String(startYear) + "-" + String(startYear + 1);
 }
 
 function parseCsvLine(line) {
@@ -71,6 +77,7 @@ function parseCsvLine(line) {
     buffer += ch;
   }
 
+  if (quoted) throw new Error("Unclosed quoted CSV field");
   values.push(buffer.trim());
   return values;
 }
@@ -113,6 +120,7 @@ function normalizeEntry(entry, fallbackFilters) {
 }
 
 export default function AdminSchedule() {
+  const { i } = useAuth();
   const fileInputRef = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -133,6 +141,7 @@ export default function AdminSchedule() {
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [savingDraft, setSavingDraft] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const scheduleRequest = useRef(0);
   const [draftVersionId, setDraftVersionId] = useState("");
   const [publishedVersionId, setPublishedVersionId] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -207,7 +216,7 @@ export default function AdminSchedule() {
   const roomByName = useMemo(() => {
     const map = {};
     for (const row of rooms) {
-      const candidates = [row.room_code, row.name, row.room_name, row.building].filter(Boolean);
+      const candidates = [row.room_code, row.name, row.room_name].filter(Boolean);
       for (const value of candidates) {
         const key = normalizeLookupValue(value);
         if (key && !map[key]) map[key] = row;
@@ -220,7 +229,10 @@ export default function AdminSchedule() {
     const map = {};
     for (const row of groups) {
       const key = normalizeLookupValue(row.group_name);
-      if (key) map[key] = row;
+      if (key) {
+        const subjectKey = row.subject_id + ":" + key;
+        map[subjectKey] = Object.hasOwn(map, subjectKey) ? null : row;
+      }
     }
     return map;
   }, [groups]);
@@ -246,7 +258,7 @@ export default function AdminSchedule() {
   }, [filters.level, filters.semester, filters.academic_year, searchParams, setSearchParams]);
 
   useEffect(() => {
-    loadSchedule({ clearVersion: true });
+    loadSchedule();
   }, [filters.level, filters.semester, filters.academic_year]);
 
   async function loadLookups() {
@@ -255,18 +267,18 @@ export default function AdminSchedule() {
 
     try {
       const [subjectRes, roomRes, groupRes, professorRes, taRes] = await Promise.all([
-        pb.collection("subjects").getList(1, 500, { sort: "code" }),
-        pb.collection("rooms").getList(1, 300, { sort: "room_code" }),
-        pb.collection("groups").getList(1, 500, { sort: "group_name", expand: "subject_id" }),
-        pb.collection("professors").getList(1, 400, { sort: "name_en" }),
-        pb.collection("teaching_assistants").getList(1, 400, { sort: "name" }),
+        adminCollection("subjects").getFullList({ sort: "code" }),
+        adminCollection("rooms").getFullList({ sort: "room_code" }),
+        adminCollection("groups").getFullList({ sort: "group_name" }),
+        adminCollection("professors").getFullList({ sort: "name_en" }),
+        adminCollection("teaching_assistants").getFullList({ sort: "name" }),
       ]);
 
-      setSubjects(subjectRes.items || []);
-      setRooms(roomRes.items || []);
-      setGroups(groupRes.items || []);
-      setProfessors(professorRes.items || []);
-      setTAs(taRes.items || []);
+      setSubjects(subjectRes);
+      setRooms(roomRes);
+      setGroups(groupRes);
+      setProfessors(professorRes);
+      setTAs(taRes);
     } catch (loadError) {
       setError("Failed to load schedule metadata.");
       console.error(loadError);
@@ -275,24 +287,24 @@ export default function AdminSchedule() {
     }
   }
 
-  async function loadSchedule({ clearVersion }) {
+  async function loadSchedule() {
+    const sequence = ++scheduleRequest.current;
     setLoading(true);
     setError("");
 
     try {
       const data = await getAdminSchedule(filters.level, filters.semester, filters.academic_year);
-      const next = (data.entries || []).map((item) => normalizeEntry(item, filters));
+      if (sequence !== scheduleRequest.current) return;
+      const next = (data.draft_entries ?? data.entries ?? []).map((item) => normalizeEntry(item, filters));
       setEntries(next);
       setDirty(false);
-      if (clearVersion) {
-        setDraftVersionId("");
-        setPublishedVersionId("");
-      }
+      setDraftVersionId(data.draft_version_id || "");
+      setPublishedVersionId(data.active_version_id || "");
     } catch (loadError) {
-      setError("Failed to load schedule for selected term.");
+      if (sequence === scheduleRequest.current) setError("Failed to load schedule for selected term.");
       console.error(loadError);
     } finally {
-      setLoading(false);
+      if (sequence === scheduleRequest.current) setLoading(false);
     }
   }
 
@@ -373,14 +385,9 @@ export default function AdminSchedule() {
     if (sessionType !== "lecture" && sessionType !== "section") {
       issues.push("Session type must be lecture or section.");
     }
-    if (sessionType === "lecture" && !form.professor_id) {
-      issues.push("Professor is required for lecture sessions.");
-    }
-    if (sessionType === "section" && !form.ta_id) {
-      issues.push("Teaching assistant is required for section sessions.");
-    }
+    if (!form.professor_id && !form.ta_id) issues.push("Assign a professor or teaching assistant.");
     if (!form.group_id) issues.push("Group is required.");
-    if (!form.day_of_week) issues.push("Day is required.");
+    if (!DAY_OPTIONS.some((day) => day.value === form.day_of_week)) issues.push("Choose a valid weekday.");
     if (!form.lecture_slot) issues.push("Slot is required.");
     if (!form.level) issues.push("Level is required.");
     if (!form.semester) issues.push("Semester is required.");
@@ -398,13 +405,7 @@ export default function AdminSchedule() {
   function saveModalEntry() {
     if (!modal.form) return;
 
-    let normalized = normalizeEntry(modal.form, filters);
-    if (normalized.session_type === "lecture") {
-      normalized = { ...normalized, ta_id: "" };
-    }
-    if (normalized.session_type === "section") {
-      normalized = { ...normalized, professor_id: "" };
-    }
+    const normalized = normalizeEntry(modal.form, filters);
 
     const excludeId = modal.mode === "edit" ? normalized.id : "";
     const issues = validateEntryForm(normalized, excludeId);
@@ -474,6 +475,7 @@ export default function AdminSchedule() {
   }
 
   async function importFromCsv(file) {
+    if (file.size > 512 * 1024) throw new Error("Choose a CSV file smaller than 512 KB.");
     const text = await file.text();
     const lines = text
       .split(/\r?\n/)
@@ -483,8 +485,10 @@ export default function AdminSchedule() {
     if (lines.length < 2) {
       throw new Error("CSV is empty.");
     }
+    if (lines.length > 501) throw new Error("A timetable can contain at most 500 entries.");
 
     const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+    if (new Set(headers).size !== headers.length) throw new Error("CSV headers must be unique.");
     const requiredHeaders = [
       "day_of_week",
       "lecture_slot",
@@ -506,39 +510,33 @@ export default function AdminSchedule() {
 
     for (let i = 1; i < lines.length; i += 1) {
       const values = parseCsvLine(lines[i]);
+      if (values.length !== headers.length) {
+        validationErrors.push(`line ${i + 1}: expected ${headers.length} columns`);
+        continue;
+      }
       const row = {};
       for (let j = 0; j < headers.length; j += 1) {
         row[headers[j]] = values[j] || "";
       }
 
       const slot = String(row.lecture_slot || "").trim();
-      const sessionType = normalizeLookupValue(row.session_type) === "section" ? "section" : "lecture";
+      const sessionType = normalizeLookupValue(row.session_type);
       const subject = subjectByCode[normalizeLookupValue(row.subject_code)];
       const professor = professorByEmail[normalizeLookupValue(row.professor_email)];
       const ta = taByEmail[normalizeLookupValue(row.ta_email)];
       const room = roomByName[normalizeLookupValue(row.room_name)];
-      const group = groupByName[normalizeLookupValue(row.group_name)];
+      const group = groupByName[subject?.id + ":" + normalizeLookupValue(row.group_name)];
       const slotInfo = SLOT_OPTIONS.find((item) => item.value === slot);
 
       const rowIssues = [];
+      if (!["lecture", "section"].includes(sessionType)) rowIssues.push("session_type must be lecture or section.");
       if (!subject) rowIssues.push(`Unknown subject_code: ${row.subject_code || "(empty)"}`);
       if (!slotInfo) rowIssues.push(`Invalid lecture_slot: ${slot || "(empty)"}`);
       if (!room) rowIssues.push(`Unknown room_name: ${row.room_name || "(empty)"}`);
-      if (!group) rowIssues.push(`Unknown group_name: ${row.group_name || "(empty)"}`);
-
-      if (sessionType === "lecture") {
-        if (!normalizeLookupValue(row.professor_email)) rowIssues.push("professor_email is required for lecture rows.");
-        if (normalizeLookupValue(row.professor_email) && !professor) {
-          rowIssues.push(`Unknown professor_email: ${row.professor_email}`);
-        }
-      }
-
-      if (sessionType === "section") {
-        if (!normalizeLookupValue(row.ta_email)) rowIssues.push("ta_email is required for section rows.");
-        if (normalizeLookupValue(row.ta_email) && !ta) {
-          rowIssues.push(`Unknown ta_email: ${row.ta_email}`);
-        }
-      }
+      if (!group) rowIssues.push(`Unknown or ambiguous group_name for this subject: ${row.group_name || "(empty)"}`);
+      if (row.professor_email && !professor) rowIssues.push(`Unknown professor_email: ${row.professor_email}`);
+      if (row.ta_email && !ta) rowIssues.push(`Unknown ta_email: ${row.ta_email}`);
+      if (!professor && !ta) rowIssues.push("Assign a professor or teaching assistant.");
 
       if (subject && !subjectMatchesLevel(subject, filters.level)) {
         rowIssues.push(`Subject ${row.subject_code} does not match selected level ${filters.level}.`);
@@ -555,8 +553,8 @@ export default function AdminSchedule() {
           lecture_slot: slot,
           subject_id: subject?.id || "",
           session_type: sessionType,
-          professor_id: sessionType === "lecture" ? String(professor?.id || "") : "",
-          ta_id: sessionType === "section" ? String(ta?.id || "") : "",
+          professor_id: professor?.id || "",
+          ta_id: ta?.id || "",
           room_id: room?.id || "",
           group_id: group?.id || "",
           section_number: row.section_number || "",
@@ -611,8 +609,8 @@ export default function AdminSchedule() {
   function toSavePayload() {
     return entries.map((row) => ({
       subject_id: row.subject_id,
-      professor_id: row.session_type === "lecture" ? row.professor_id || "" : "",
-      ta_id: row.session_type === "section" ? row.ta_id || "" : "",
+      professor_id: row.professor_id || "",
+      ta_id: row.ta_id || "",
       room_id: row.room_id,
       group_id: row.group_id,
       day_of_week: row.day_of_week,
@@ -648,11 +646,6 @@ export default function AdminSchedule() {
     setMessage("");
     setError("");
 
-    if (entries.length === 0) {
-      setError("Add at least one schedule entry before saving.");
-      return;
-    }
-
     const issues = validateBeforeSave();
     if (issues.length > 0) {
       setError(`Cannot save draft. ${issues.slice(0, 3).join(" | ")}`);
@@ -661,10 +654,8 @@ export default function AdminSchedule() {
 
     setSavingDraft(true);
     try {
-      const response = await saveAdminSchedule(toSavePayload());
+      const response = await saveAdminSchedule(filters, toSavePayload(), publishedVersionId);
       const nextVersionId = String(response.version_id || "");
-      setDraftVersionId(nextVersionId);
-      await loadSchedule({ clearVersion: false });
       setDraftVersionId(nextVersionId);
       setDirty(false);
 
@@ -684,8 +675,8 @@ export default function AdminSchedule() {
     setMessage("");
     setError("");
 
-    if (!draftVersionId) {
-      setError("Save draft first to generate a publishable version.");
+    if (dirty || !draftVersionId) {
+      setError("Save the current draft before publishing.");
       return;
     }
 
@@ -695,7 +686,7 @@ export default function AdminSchedule() {
       await publishScheduleVersion(draftVersionId);
       setPublishedVersionId(publishedId);
       setMessage("Schedule published successfully.");
-      await loadSchedule({ clearVersion: false });
+      await loadSchedule();
       setDraftVersionId("");
       setDirty(false);
     } catch (publishError) {
@@ -726,7 +717,7 @@ export default function AdminSchedule() {
     <div className="space-y-6">
       <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
         <div>
-          <h2 className="text-[var(--text-3xl)] font-bold text-[var(--color-text-primary)]">Schedule Builder</h2>
+          <h2 className="text-[var(--text-3xl)] font-bold text-[var(--color-text-primary)]">{i("timetableBuilder")}</h2>
           <p className="mt-1 text-[var(--text-base)] text-[var(--color-text-secondary)]">Build draft timetables by level, semester, and academic year.</p>
         </div>
 
@@ -734,36 +725,37 @@ export default function AdminSchedule() {
           <button
             type="button"
             onClick={exportCsvTemplate}
-            aria-label="Download schedule CSV template"
+            aria-label={i("timetableCsvTemplate")}
             className="px-3 py-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-3)]"
           >
-            CSV Template
+            {i("timetableCsvTemplate")}
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            aria-label="Import schedule from CSV"
+            disabled={loading || loadingMeta}
+            aria-label={i("timetableImportCsv")}
             className="px-3 py-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-3)]"
           >
-            Import CSV
+            {i("timetableImportCsv")}
           </button>
           <button
             type="button"
             onClick={handleSaveDraft}
             disabled={savingDraft || loading}
-            aria-label="Save schedule draft"
+            aria-label={i("timetableSaveDraft")}
             className="px-4 py-2 rounded bg-[var(--role-primary)] text-white text-xs font-mono uppercase tracking-wider hover:bg-[var(--role-primary-strong)] disabled:opacity-60"
           >
-            {savingDraft ? "Saving..." : "Save Draft"}
+            {i(savingDraft ? "loadingAccount" : "timetableSaveDraft")}
           </button>
           <button
             type="button"
             onClick={handlePublish}
-            disabled={publishing || !draftVersionId}
-            aria-label="Publish saved schedule draft"
+            disabled={loading || savingDraft || publishing || dirty || !draftVersionId}
+            aria-label={i("timetablePublish")}
             className="px-4 py-2 rounded bg-[var(--color-danger)] text-white text-xs font-mono uppercase tracking-wider hover:opacity-90 disabled:opacity-50"
           >
-            {publishing ? "Publishing..." : "Publish"}
+            {i(publishing ? "loadingAccount" : "timetablePublish")}
           </button>
         </div>
       </div>
@@ -772,6 +764,7 @@ export default function AdminSchedule() {
         ref={fileInputRef}
         type="file"
         accept=".csv,text/csv"
+        disabled={loading || loadingMeta}
         aria-label="Pick schedule CSV file"
         className="hidden"
         onChange={handleCsvFilePicked}
@@ -779,6 +772,7 @@ export default function AdminSchedule() {
 
       {(message || error) && (
         <div
+          role={error ? "alert" : "status"}
           className={`rounded-lg border px-4 py-3 text-sm ${
             error
               ? "border-rose-200 bg-rose-50 text-rose-700"
@@ -846,14 +840,14 @@ export default function AdminSchedule() {
           <div className="text-xs text-[var(--color-text-secondary)]">
             <div className="font-mono uppercase tracking-widest">Draft Status</div>
             <div className="mt-1 text-[var(--color-text-primary)]">
-              {dirty ? "Unsaved changes" : "Synced with backend"}
+              {i(dirty ? "timetableUnsaved" : "timetableSaved")}
               {draftVersionId ? ` | Version: ${draftVersionId.slice(0, 8)}...` : ""}
               {publishedVersionId ? " | Published" : ""}
             </div>
           </div>
           <button
             type="button"
-            onClick={() => loadSchedule({ clearVersion: true })}
+            onClick={() => loadSchedule()}
             aria-label="Refresh schedule grid"
             className="px-3 py-2 rounded border border-[var(--color-border)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-2)]"
           >
@@ -987,7 +981,7 @@ export default function AdminSchedule() {
                   onChange={(event) =>
                     setModal((prev) => ({
                       ...prev,
-                      form: { ...prev.form, subject_id: event.target.value },
+                      form: { ...prev.form, subject_id: event.target.value, group_id: "", section_number: "" },
                     }))
                   }
                   aria-label="Select subject"
@@ -1020,7 +1014,6 @@ export default function AdminSchedule() {
                 </select>
               </label>
 
-              {modal.form.session_type === "section" ? (
                 <label className="space-y-1">
                   <span className="text-xs text-[var(--color-text-secondary)]">Teaching Assistant</span>
                   <select
@@ -1028,7 +1021,7 @@ export default function AdminSchedule() {
                     onChange={(event) =>
                       setModal((prev) => ({
                         ...prev,
-                        form: { ...prev.form, ta_id: event.target.value, professor_id: "" },
+                        form: { ...prev.form, ta_id: event.target.value },
                       }))
                     }
                     aria-label="Select teaching assistant"
@@ -1042,7 +1035,6 @@ export default function AdminSchedule() {
                     ))}
                   </select>
                 </label>
-              ) : (
                 <label className="space-y-1">
                   <span className="text-xs text-[var(--color-text-secondary)]">Professor</span>
                   <select
@@ -1050,7 +1042,7 @@ export default function AdminSchedule() {
                     onChange={(event) =>
                       setModal((prev) => ({
                         ...prev,
-                        form: { ...prev.form, professor_id: event.target.value, ta_id: "" },
+                        form: { ...prev.form, professor_id: event.target.value },
                       }))
                     }
                     aria-label="Select professor"
@@ -1064,7 +1056,6 @@ export default function AdminSchedule() {
                     ))}
                   </select>
                 </label>
-              )}
 
               <label className="space-y-1">
                 <span className="text-xs text-[var(--color-text-secondary)]">Group</span>
@@ -1086,7 +1077,7 @@ export default function AdminSchedule() {
                   className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] text-sm"
                 >
                   <option value="">Select group</option>
-                  {groups.map((group) => (
+                  {groups.filter((group) => group.subject_id === modal.form.subject_id).map((group) => (
                     <option key={group.id} value={group.id}>
                       {group.group_name} {group.section_number ? `(S${group.section_number})` : ""}
                     </option>
