@@ -1,0 +1,269 @@
+SMART ATTENDANCE SYSTEM
+Production readiness and room commissioning
+
+Baseline
+  attendance_project main at 7ae979e1853969b78a53e59d75d0d2fb932a802c.
+  Target: one institution, a React portal, a single writable PocketBase database,
+  and one provisioned ESP32 terminal per room. Start with a one-room pilot.
+  Faculty, teaching assistants, students and operational admins each have a
+  distinct portal role. Infrastructure supervision is a separate responsibility.
+
+Release decision
+  The app is ready when an assigned instructor can publish a timetable, start a
+  room session, record valid taps once, close manually or on schedule, reconcile
+  attendance and exports, and recover from device, network and database outage.
+  An institution owner approves attendance policy, access rules, retention and
+  pilot results before real students are added. The baseline code failed clean
+  boot, session handlers, and timetable writes. The repository includes the
+  firmware, the versioned device API, and the staging provisioning guide.
+
+1. SECURE AND BOOTSTRAP THE FOUNDATION
+   Owners: backend engineer, data operator and deployment operator
+
+   - If the audited code has ever been deployed, disable exposed custom admin
+     and terminal write paths until the security fixes are verified. Inventory
+     and rotate any signing keys, device keys, shared passwords and PINs used
+     outside local sample data. Revoke existing custom sessions and check logs
+     for unauthorized admin changes or unusual reports. Keep any deployed data
+     and evidence in restricted storage.
+   - Remove shared passwords, signing literals, device credentials and unsafe
+     setup examples from tracked source. Put deployment secrets in the platform
+     secret store, and make bootstrap accounts explicit and rotatable. Review
+     repository history for credentials and assess exposure without logging
+     their values. Treat released provisioned firmware as sensitive.
+   - Store terminal credentials separately from web credentials. Issue a
+     high-entropy opaque token to one device and room, keep only its digest in
+     the database, support revoke/reissue, and record credential changes. Bind
+     every device read and write to the assigned room, check revocation on each
+     request, and apply per-device, per-room and per-instructor PIN attempt limits.
+     Verify PINs with an adaptive hash and rotate a PIN atomically.
+   - Fix authorization where the data is selected. Students see their own
+     records. Professors and TAs see schedules assigned to their respective
+     staff records. Operational admins have the institution’s authorized scope.
+     Apply the same rule to browser pages, API responses, exports and
+     subscriptions. Remove national IDs from ordinary reports. Use the same
+     field-level allowlist in report JSON and downloads. Add tests for actors
+     both inside and outside a selected roster.
+
+   Database and account bootstrap
+
+   - Pick and pin a supported PocketBase release and Node LTS after resolving
+     the current dependency advisories. Align local tools, CI and container
+     versions. First reproduce the audited failures in CI so fixes can be
+     measured against them. Use the same migration path on Windows, in
+     container tests and in staging. Start readiness only after migrations
+     complete and expected schema versions and indexes exist.
+   - Replace the broken bootstrap chain with ordered, typed migrations. Create
+     collections before adding relation fields and indexes. Seed demo data
+     separately from production. Remove the legacy manual schema import from
+     the operational procedure once the migration path works. For an existing
+     database, use an additive migration or staged data import with a documented
+     source-ID map. Preserve historical session and attendance relationships.
+   - Normalize course, group, staff and student references before adding
+     uniqueness constraints. Map recognized legacy semester, weekday, RFID
+     and status values to one representation and put ambiguous rows into a
+     review report. Reconcile collection counts, foreign keys, closed sessions,
+     and attendance totals before and after. Back up before migration and rehearse
+     rollback on a copy. Resolve duplicate student/session rows before enforcing
+     a unique pair, with a steward approving the historical record retained.
+   - Give students and staff individual native PocketBase-auth accounts linked
+     to their profiles. Remove legacy role passwords, signing keys and JWTs.
+     Use revocable opaque sessions and retain the existing portal API contract
+     while the portal moves to same-origin cookies in Phase 3. Keep the
+     current native-superuser administration path for local operations until
+     application-admin permissions are available. Require fresh individual
+     passwords when provisioning accounts on an upgraded database.
+   - Keep legacy terminal credential routes closed. Release only the
+     room-bound device API after Phase 2's ownership and replay tests pass.
+
+   Exit gate
+     Fresh bootstrap, populated database upgrade, restart and restore pass.
+     No committed credential authorizes a request. The role, record and
+     field matrix passes, and suspension immediately blocks existing portal
+     sessions. Before any live rollout, the operator completes rotation and
+     validates backup and rollback with the institution's data steward.
+
+   Local execution status
+     Implemented and checked fresh PocketBase 0.25.9 startup, migration of
+     a populated synthetic database, individual portal credentials, token
+     rotation and revocation, and ownership checks for reports and exports.
+     Rehearse restore on an operator-approved copy, complete credential
+     rotation where applicable, and verify login throttling and proxy settings
+     before enabling a public environment. Review the supported production
+     runtime versions before deploying.
+
+2. REBUILD ATTENDANCE, TIMETABLES AND THE DEVICE API
+   Owners: backend engineer and frontend engineer
+
+   - Move shared hook logic into modules loaded inside PocketBase route handlers.
+     Fix uncalled body parsers. Validate input on each route before writes.
+     Migrate legacy clients or retire their routes so older paths cannot skip
+     ownership, idempotency or validation.
+   - Store timetable drafts separately from published rows. Validate room,
+     instructor and cohort overlaps on the server across relevant levels and
+     sections. Treat adjacent slots with a shared end/start as non-overlapping.
+     Publish one immutable revision per scope and term in a transaction, guard
+     concurrent publication with a revision check, and preserve schedule IDs
+     referenced by historical sessions. Add changes to later schedules via new
+     revisions. Existing sessions keep their original roster and schedule.
+     Confirm the institution's rule for professors who lead sections and TAs
+     who support lectures. Normalize legacy staff assignments before applying
+     that policy to schedule, report, and check-in queries.
+   - Use Africa/Cairo for timetable evaluation and UTC for timestamps. Adopt
+     a single academic term model. For the pilot, allow start up to 15 minutes
+     before the scheduled time. Prefer the class already in progress over an
+     upcoming slot when both are eligible. One room can have one active session,
+     and one lecture occurrence can open once. Close at its scheduled end or
+     earlier with the active instructor’s PIN. Run a backend closure job that
+     catches overdue sessions after restart. A terminal idle timer changes the
+     display only. Include tests at midnight, term cutover and seasonal clock
+     changes. Confirm the time policy with the institution before the pilot.
+   - Build the four HTTPS endpoints in hardware/README.md. Authenticate the
+     room-bound device, verify the assigned professor or TA against the
+     published slot, and snapshot its eligible roster when opening the session.
+     Normalize the accepted RFID UID widths and reject unknown, revoked, lost,
+     stale or out-of-roster credentials. Resolve card replacement atomically
+     so the old card stops working when the new one starts.
+   - Treat the accepted check-in timestamp as server time. For the pilot,
+     mark attendance Late when that time is strictly later than the scheduled
+     start plus 15 minutes. Count Present and Late as attended. Enforce one record per
+     student-session, make retries idempotent, and store outcomes with the
+     underlying writes. Close and create remaining absences in one transaction.
+     Ensure a tap racing with close either becomes a recorded tap in that
+     session or is rejected without a write. Manual and bulk corrections
+     require role permission, reasons and audit history. Keep a controlled
+     staff correction workflow for lessons affected by an outage.
+   - Derive dashboards, warnings, session reports and PDFs/Excel from the
+     same canonical records and filtering rules. For the pilot, calculate
+     attendance using completed required sessions and exclude cancelled
+     sessions and excused absences. Use warning boundaries below 75%, 60%
+     and 50%. Agree with the institution on these rules and how excused work
+     counts before release. Compare stored rows and report totals across an
+     independently calculated test dataset.
+
+   Exit gate
+     Publish → start → scan → duplicate → manual correction → close →
+     report/export passes with a known fixture. Replay timed-out requests,
+     interrupt writes, race scan against close and restart during a running
+     class. Counts and session state stay consistent. Schedule import and
+     publish pass room, staff, group and version-conflict cases.
+
+   Implementation and rehearsal
+     The disposable fixture checks publish conflicts, replay, concurrent taps,
+     correction history, rollback, restart, scheduled closure and report totals.
+     A migration rehearsal preserved historical records and their relationships.
+     Review and publish imported legacy timetables before piloting. The pilot
+     term, timing and instructor-assignment rules still need institution approval.
+
+3. COMPLETE THE PORTAL AND COMMISSION THE HARDWARE
+   Owners: frontend engineer, hardware technician and pilot instructors
+
+   - Serve the portal and API on one HTTPS origin. Move the portal to
+     Secure, HttpOnly, SameSite session cookies and validate CSRF tokens on
+     mutations. Replace browser-held infrastructure superuser credentials
+     with authorized application-admin actions. Use a session cookie when
+     Remember me is off and a time-limited cookie when it is on.
+   - Build normal sign-in and reset flows for all four roles, including the
+     missing TA choice. Fix Remember me, protected URLs and error/loading
+     states. Complete critical Arabic/English and RTL screens and use an Arabic
+     font in PDF output where Arabic text is exported. Verify keyboard and
+     mobile access. Use authenticated PocketBase SSE or a deliberate polling
+     policy with visible refresh status. Make direct React links work in Nginx
+     while preserving API response codes and avoiding SPA fallback for /api.
+   - Review promised workflow features with the institution. Implement and
+     verify automatic closure and an in-portal report-ready state. Validate
+     timetable editing, CSV imports, conflict feedback and accessible controls.
+     If the institution requires drag-and-drop, resize, undo/redo, push
+     notifications or QR check-in at launch, implement and test those before
+     sign-off. Otherwise mark them deferred in the release scope.
+   - Use the firmware wiring and pinned toolchain. Check each physical board’s
+     pinout, power, LCD level shifter, keypad pull-ups and USB port. Use a
+     staging token to provision one room. Test placed enclosure wiring, room
+     Wi-Fi, DNS, certificate and NTP access. If campus Wi-Fi uses captive
+     portals or enterprise credentials, provision a supported dedicated
+     network or implement the appropriate enterprise client first.
+   - Bench-test valid/invalid PINs, short and long supported UIDs, lost and
+     replacement cards, stale sessions, duplicate/retried taps, NTP/TLS
+     failure, intermittent Wi-Fi, reboot and power loss. A display success
+     must match one saved row. Offline use shows a retry message and never
+     marks a student present automatically. Label each device, record its room
+     and firmware revision, and document token rotation, reflash and swap.
+     Protect production device credentials at rest. Validate secure boot and
+     flash encryption with the chosen manufacturing and recovery procedure
+     before using either on deployed devices. Track trust-anchor expiry and
+     rehearse certificate and Wi-Fi credential rotation on a spare unit.
+     For rooms where impersonation risk warrants it, choose a stronger
+     card/reader authentication approach before production. Static RFID UID
+     identification alone does not prove who is carrying the card.
+
+   Exit gate
+     Three supervised test classes in the pilot room reconcile terminal,
+     instructor roster, student view and export. Staff can carry out the
+     approved downtime procedure. Run a full-day soak test and a class-change
+     burst at expected occupancy. Aim for a 95th-percentile valid tap response
+     of two seconds or less and zero lost or duplicate accepted records.
+     The hardware technician signs off on the room and physical update process.
+
+   Implementation and commissioning status
+     The portal uses same-origin cookie sessions, an application-admin role,
+     password recovery, polling and a report-ready state. Local tests passed
+     password reset through a disposable SMTP inbox and timetable import,
+     save and publication through Chrome and Nginx. They also checked mobile
+     keyboard navigation, Arabic RTL, and PDF font embedding. The ESP32 build
+     passed with the pinned toolchain. The room sign-off requires physical bench
+     checks, campus connectivity, three supervised classes and a full-day soak.
+     Drag-and-drop, resize, undo/redo, push and QR check-in are outside the
+     current pilot scope pending the institution's release decision.
+
+4. DEPLOY, MONITOR AND HAND OVER
+   Owners: deployment operator, institutional data steward and support lead
+
+   - Maintain distinct dev, staging and production environments and databases.
+     Use the Fly configuration as the deployment starting point. Keep one
+     authoritative SQLite writer on a persistent volume and at least one
+     running backend machine during attendance hours. Place a same-origin
+     HTTPS frontend/API gateway in front of the app. Restrict infrastructure
+     administration to operators, keep secrets out of builds and use separate
+     provisioned credentials per environment. [Fly Volumes overview]
+     https://fly.io/docs/volumes/overview/
+   - CI runs a lockfile install and frontend build, backend boot/migration
+     and API contract tests, role matrix, dependency and secret checks,
+     browser flows and firmware compilation using pinned versions. Version
+     all images and binaries. Deploy in staging, take a verified backup
+     before schema changes, and rehearse rollback of the app and data in
+     staging against a recorded migration plan.
+   - Collect structured logs with request IDs, counts, latency, route errors,
+     terminal last-seen and overdue closure jobs. Keep PINs, device tokens,
+     student identifiers, RFID values and roster contents out of routine
+     logs. Alert on readiness failures, unexpected 5xx and auth spikes,
+     a room offline during scheduled class, stalled closure, and failed
+     backup/restore checks. Restrict access to logs and audit trails.
+   - Use encrypted off-machine database backups. As pilot targets, plan for
+     recovery within one hour and no more than 15 minutes of data loss.
+     Verify the chosen backup/restore mechanism meets those targets on
+     staging and review the risk if it does not. Test rollback from the
+     actual deployment artifacts. Reconcile records after a restore, and keep
+     a documented way to process attendance when the server is unavailable.
+   - The data steward approves which identifiers are needed, who may export,
+     retention/deletion rules, notification content and audit access. Confirm
+     the policy before using real records. Publish setup, support and incident
+     procedures, then ramp from one room to a limited department and expand
+     after a review of errors, duplicate rates, support load and data accuracy.
+
+   Final go/no-go
+     Hold release for an unresolved critical/high security finding, an
+     unrecoverable migration or restore, any wrong-room or duplicate attendance
+     write, unreconciled attendance totals, a failed required role flow, or a
+     failed physical room commissioning. Record the signed acceptance, known
+     deferred requirements, release/firmware versions, backups, rollback path,
+     and on-call owner before each rollout step.
+
+   Implementation and release evidence
+     Use docs/deployment-and-handover.md for the release checklist, environment
+     configuration, backup/restore, monitoring, rollback, and support handoff.
+     PocketBase 0.40.6 passed a migration rehearsal on a populated test
+     database. The local rehearsal exercised attendance, browser workflows,
+     log redaction, backup encryption, restored data reconciliation, and boot
+     from the restored snapshot. The local ESP32 firmware build passed.
+     Record staging deployment, actual off-machine recovery, alert delivery
+     and room sign-off before production promotion.

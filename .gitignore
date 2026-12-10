@@ -33,3 +33,12 @@ backend/pocketbase/pb_data_backup/
 # Test/coverage artifacts
 coverage/
 .nyc_output/
+
+# Local release material and recovery workspace
+ops/generated/
+__pycache__/
+backend/pocketbase/.runtime/
+
+# Local attachments and generated handoff files
+/.codex-attachments/
+/output/

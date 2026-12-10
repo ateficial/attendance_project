@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Attendance design prototypes</title>
+<link rel="stylesheet" href="../frontend/src/styles/fonts.css">
+<style>
+  :root { font-family: "DM Sans", sans-serif; color: #152823; background: #f6f4ed; }
+  :root[lang="ar"] { font-family: "IBM Plex Sans Arabic", sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; line-height: 1.5; }
+  button, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid #116149; outline-offset: 3px; }
+  header { background: #0e392e; color: #fbfaf4; padding: 1rem max(1rem, calc((100% - 68rem) / 2)); }
+  header button { background: #fbfaf4; }
+  main { width: min(68rem, calc(100% - 2rem)); margin: 2rem auto 4rem; }
+  h1 { margin: 0; font: 720 clamp(2rem, 6vw, 3.8rem)/1.04 "Bricolage Grotesque", sans-serif; letter-spacing: -.045em; }
+  :lang(ar) h1 { font: inherit; font-weight: 700; font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.25; letter-spacing: 0; }
+  h2, h3 { line-height: 1.25; margin: 0; }
+  p { margin: .5rem 0; }
+  button, select { min-height: 44px; border: 1px solid #9aa798; border-radius: 8px; padding: .45rem .75rem; background: white; }
+  button[aria-pressed="true"], .primary { background: #116149; color: white; border-color: #116149; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+  .controls { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+  .note { color: #485950; }
+  .screen > header { border: 0; color: inherit; background: none; padding: 0; margin: 1.4rem 0; }
+  .paper { background: #fff; border: 1px solid #cdd4c9; border-radius: 12px; overflow: hidden; margin-block: 1rem; }
+  .paper > div { padding: 1rem; }
+  .hint { background: #e4efe7; }
+  .warning { background: #fcf2da; }
+  .label { display: inline-block; padding: .22rem .7rem; border-radius: 999px; background: #e4efe7; color: #0e392e; font-weight: 700; }
+  .label.absent { background: #fcebee; color: #892435; }
+  .ledger { border-collapse: collapse; width: 100%; }
+  .ledger th, .ledger td { padding: .85rem 1rem; text-align: start; border-block-start: 1px solid #d7d9ce; }
+  .ledger thead { background: #f4f3ec; }
+  .ledger small { display: block; color: #485950; margin-block-start: .25rem; }
+  .table-area { overflow-x: auto; }
+  .table-area .ledger { min-width: 38rem; table-layout: fixed; }
+  .class-block { display: block; padding: .5rem; background: #e4efe7; border-inline-start: .25rem solid #116149; border-radius: .25rem; }
+  .admin-agenda { display: none; }
+  @media(max-width: 39rem) {
+    main { margin-block-start: 1rem; }
+    .admin-grid { display: none; }
+    .admin-agenda { display: block; }
+  }
+</style>
+<header class="row">
+  <strong data-copy="brand">Smart Attendance</strong>
+  <button id="language" type="button" lang="ar">العربية</button>
+</header>
+<main>
+  <p class="note" data-copy="notice">Design prototypes · Example records</p>
+  <div class="controls" role="group" data-label="previewLabel" aria-label="Screen preview">
+    <button id="show-student" type="button" aria-controls="student" aria-pressed="true" data-copy="student">Student</button>
+    <button id="show-admin" type="button" aria-controls="admin" aria-pressed="false" data-copy="admin">Administrator</button>
+  </div>
+
+  <section class="screen" id="student" aria-labelledby="student-title">
+    <header>
+      <h1 id="student-title" data-copy="history">Attendance history</h1>
+      <p class="note" data-copy="historyHelp">Review your recorded attendance by course and date.</p>
+    </header>
+    <div class="paper">
+      <div class="hint row">
+        <div>
+          <h2 data-copy="latest">Latest record</h2>
+          <p><bdi data-copy="networks">Computer Networks</bdi> · <bdi>CS201</bdi></p>
+        </div>
+        <span class="label" data-copy="present">Present</span>
+      </div>
+      <div class="row">
+        <h3 data-copy="month">December 2026</h3>
+        <label><span data-copy="status">Status</span>
+          <select id="student-filter">
+            <option value="all" data-copy="all">All statuses</option>
+            <option value="present" data-copy="present">Present</option>
+            <option value="absent" data-copy="absent">Absent</option>
+            <option value="excused" data-copy="excused">Excused</option>
+          </select>
+        </label>
+      </div>
+      <table class="ledger" id="student-records">
+        <thead><tr><th scope="col" data-copy="course">Course</th><th scope="col" data-copy="status">Status</th></tr></thead>
+        <tbody>
+          <tr data-mark="present"><th scope="row"><bdi data-copy="networks">Computer Networks</bdi><small data-copy="exampleDate1">4 December · 10:04</small></th>
+            <td><span class="label" data-copy="present">Present</span></td></tr>
+          <tr data-mark="absent"><th scope="row"><bdi data-copy="database">Databases</bdi><small data-copy="exampleDate2">2 December · 09:00</small></th>
+            <td><span class="label absent" data-copy="absent">Absent</span></td></tr>
+        </tbody>
+      </table>
+      <div id="student-empty" role="status" hidden data-copy="studentEmpty">No attendance records match this filter.</div>
+    </div>
+  </section>
+
+  <section class="screen" id="admin" aria-labelledby="admin-title" hidden>
+    <header>
+      <h1 id="admin-title" data-copy="timetable">Timetable builder</h1>
+      <p class="note" data-copy="timetableHelp">Check room and group conflicts before publishing a version.</p>
+    </header>
+    <div class="paper">
+      <div class="row hint">
+        <div><h2 data-copy="version">Draft version</h2><p data-copy="term">Level 1 · First semester · 2026–27</p></div>
+        <label><span data-copy="state">Preview state</span>
+          <select id="draft-state"><option value="ready" data-copy="ready">Ready to review</option><option value="conflict" data-copy="conflict">Room conflict</option></select>
+        </label>
+      </div>
+      <div id="ready" role="status" data-copy="readyHelp">Review the draft before publishing this timetable.</div>
+      <div id="conflict" class="warning" role="status" hidden data-copy="conflictHelp">Room B-204 is already in use at 09:00 on Sunday. Edit the class or select another room.</div>
+      <div class="table-area admin-grid" tabindex="0" data-label="week" aria-label="Week timetable">
+        <table class="ledger">
+          <thead><tr><th scope="col" data-copy="period">Period</th><th scope="col" data-copy="sun">Sunday</th><th scope="col" data-copy="mon">Monday</th><th scope="col" data-copy="tue">Tuesday</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><bdi>09:00–10:00</bdi></th><td><span class="class-block"><bdi>CS201</bdi><br><bdi>B-204</bdi></span></td><td>—</td><td>—</td></tr>
+            <tr><th scope="row"><bdi>10:00–11:00</bdi></th><td>—</td><td><span class="class-block"><bdi>CS202</bdi><br><bdi>Lab 3</bdi></span></td><td>—</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="admin-agenda">
+        <p><strong data-copy="sun">Sunday</strong> · <bdi>09:00–10:00</bdi></p>
+        <span class="class-block"><bdi>CS201 · B-204</bdi></span>
+        <p><strong data-copy="mon">Monday</strong> · <bdi>10:00–11:00</bdi></p>
+        <span class="class-block"><bdi>CS202 · Lab 3</bdi></span>
+      </div>
+    </div>
+  </section>
+</main>
+<script>
+  const arabic = {
+    brand: 'نظام الحضور الذكي', notice: 'نماذج تصميم · سجلات تجريبية', previewLabel: 'معاينة الشاشات',
+    student: 'الطالب', admin: 'المسؤول', history: 'سجل الحضور', historyHelp: 'راجع حضورك المسجّل حسب المقرر والتاريخ.',
+    latest: 'أحدث سجل', networks: 'شبكات الحاسوب', database: 'قواعد البيانات', present: 'حاضر', absent: 'غائب', excused: 'بعذر',
+    status: 'الحالة', all: 'كل الحالات', month: 'ديسمبر ٢٠٢٦', course: 'المقرر',
+    exampleDate1: '٤ ديسمبر · ١٠:٠٤', exampleDate2: '٢ ديسمبر · ٠٩:٠٠', studentEmpty: 'لا توجد سجلات حضور تطابق عامل التصفية.',
+    timetable: 'إعداد الجدول الدراسي', timetableHelp: 'راجع تعارضات القاعات والمجموعات قبل نشر النسخة.',
+    version: 'نسخة مسودة', term: 'المستوى الأول · الفصل الأول · ٢٠٢٦–٢٠٢٧', state: 'حالة المعاينة',
+    ready: 'جاهزة للمراجعة', conflict: 'تعارض القاعة', readyHelp: 'راجع المسودة قبل نشر الجدول.',
+    conflictHelp: 'القاعة B-204 مشغولة يوم الأحد عند الساعة ٠٩:٠٠. عدّل الجلسة أو اختر قاعة أخرى.',
+    week: 'جدول الأسبوع', period: 'الفترة', sun: 'الأحد', mon: 'الاثنين', tue: 'الثلاثاء',
+  };
+  const strings = Array.from(document.querySelectorAll('[data-copy], [data-label]'), (node) => {
+    const attr = node.dataset.label ? 'aria-label' : null;
+    return { node, key: node.dataset.label || node.dataset.copy, attr, english: attr ? node.getAttribute(attr) : node.textContent };
+  });
+  const language = document.querySelector('#language');
+  language.addEventListener('click', () => {
+    const toArabic = document.documentElement.lang === 'en';
+    document.documentElement.lang = toArabic ? 'ar' : 'en';
+    document.documentElement.dir = toArabic ? 'rtl' : 'ltr';
+    language.lang = toArabic ? 'en' : 'ar';
+    language.textContent = toArabic ? 'English' : 'العربية';
+    for (const { node, key, attr, english } of strings) {
+      const text = toArabic ? arabic[key] : english;
+      if (attr) node.setAttribute(attr, text);
+      else node.textContent = text;
+    }
+  });
+  for (const button of document.querySelectorAll('[aria-controls]')) {
+    button.addEventListener('click', () => {
+      for (const other of document.querySelectorAll('[aria-controls]')) {
+        document.getElementById(other.getAttribute('aria-controls')).hidden = other !== button;
+        other.setAttribute('aria-pressed', String(other === button));
+      }
+    });
+  }
+  document.querySelector('#student-filter').addEventListener('change', (event) => {
+    const rows = Array.from(document.querySelectorAll('[data-mark]'));
+    for (const row of rows) row.hidden = event.target.value !== 'all' && event.target.value !== row.dataset.mark;
+    const empty = rows.every((row) => row.hidden);
+    document.querySelector('#student-records').hidden = empty;
+    document.querySelector('#student-empty').hidden = !empty;
+  });
+  document.querySelector('#draft-state').addEventListener('change', (event) => {
+    document.querySelector('#conflict').hidden = event.target.value !== 'conflict';
+    document.querySelector('#ready').hidden = event.target.value !== 'ready';
+  });
+</script>
+</html>

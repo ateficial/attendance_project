@@ -1,0 +1,118 @@
+name: Attendance release checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  attendance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Check the lockfile and build the portal
+        working-directory: frontend
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm run build
+      - name: Scan the current checkout for secrets
+        run: |
+          mkdir "$RUNNER_TEMP/secret-scan"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/secret-scan"
+          docker run --rm -v "$RUNNER_TEMP/secret-scan:/repo:ro" ghcr.io/gitleaks/gitleaks@sha256:2d7f83a3059f0444130115ab17c71d174c9671352251b27e9d97290981c12a51 dir /repo --redact=100 --no-banner
+      - name: Build the versioned release images
+        run: |
+          docker build --build-arg ATTENDANCE_RELEASE="$GITHUB_SHA" -t "attendance-backend:$GITHUB_SHA" backend/pocketbase
+          docker build --build-arg ATTENDANCE_RELEASE="$GITHUB_SHA" -t "attendance-gateway:$GITHUB_SHA" frontend
+          container=$(docker create "attendance-backend:$GITHUB_SHA")
+          trap 'docker rm "$container" >/dev/null' EXIT
+          docker cp "$container:/app/pocketbase" "$RUNNER_TEMP/pocketbase"
+          chmod +x "$RUNNER_TEMP/pocketbase"
+      - name: Prepare the pinned backup encryption tool
+        run: |
+          archive="$RUNNER_TEMP/age-v1.4.0-linux-amd64.tar.gz"
+          url=https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
+          curl --fail --silent --show-error --location --retry 2 -o "$archive" "$url"
+          printf '%s  %s\n' 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd "$archive" | sha256sum -c
+          mkdir -p "$RUNNER_TEMP/release-bin"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/release-bin"
+          printf '%s\n' "$RUNNER_TEMP/release-bin/age" >> "$GITHUB_PATH"
+      - name: Verify attendance, all roles, browser flows and encrypted restore
+        env:
+          ATTENDANCE_RELEASE: ${{ github.sha }}
+        run: |
+          python3 ops/verify_local.py --pocketbase "$RUNNER_TEMP/pocketbase" --backup --portal-image "attendance-gateway:$GITHUB_SHA" --browser "$(command -v google-chrome)"
+      - name: Scan and export tested images by revision
+        run: |
+          mkdir "$RUNNER_TEMP/images"
+          for image in attendance-backend attendance-gateway; do
+            docker save --output "$RUNNER_TEMP/images/$image.tar" "$image:$GITHUB_SHA"
+            docker run --rm -v "$RUNNER_TEMP/images:/images:ro" aquasec/trivy:0.67.2 image --input "/images/$image.tar" --scanners vuln --severity HIGH,CRITICAL --exit-code 1
+            gzip -1 "$RUNNER_TEMP/images/$image.tar"
+            docker image inspect --format '{{.Id}}' "$image:$GITHUB_SHA" > "$RUNNER_TEMP/images/$image.digest"
+          done
+          cd "$RUNNER_TEMP/images"
+          printf '%s\n' "$GITHUB_SHA" > revision.txt
+          sha256sum *.tar.gz *.digest revision.txt > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: attendance-images-${{ github.sha }}
+          path: ${{ runner.temp }}/images/
+          compression-level: 0
+          retention-days: 30
+
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install the Arduino CLI
+        run: |
+          version=1.4.1
+          asset="arduino-cli_${version}_Linux_64bit.tar.gz"
+          origin="https://github.com/arduino/arduino-cli/releases/download/v$version"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 2 -O "$origin/$asset"
+          printf '%s  %s\n' 683cf2a6b8953e3d632e7e4512c36667839d2073349c4b6d312e4c67592359bd "$asset" | sha256sum -c
+          mkdir arduino-bin
+          tar -xzf "$asset" -C arduino-bin arduino-cli
+          printf '%s\n' "$RUNNER_TEMP/arduino-bin" >> "$GITHUB_PATH"
+      - name: Compile the versioned ESP32 firmware
+        env:
+          ESPRESSIF_INDEX: https://espressif.github.io/arduino-esp32/package_esp32_index.json
+        run: |
+          arduino-cli core update-index --additional-urls "$ESPRESSIF_INDEX"
+          arduino-cli core install esp32:esp32@3.3.8 --additional-urls "$ESPRESSIF_INDEX"
+          arduino-cli lib install "MFRC522@1.4.12" "ArduinoJson@7.4.3" "LiquidCrystal_I2C@2.0.0"
+          test ! -e hardware/attendance_terminal/terminal_config.h
+          arduino-cli compile --fqbn esp32:esp32:esp32doit-devkit-v1 --output-dir "$RUNNER_TEMP/firmware" hardware/attendance_terminal
+          cd "$RUNNER_TEMP/firmware"
+          printf '%s\n' "$GITHUB_SHA" > revision.txt
+          sha256sum *.bin revision.txt > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: attendance-firmware-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/firmware/*.bin
+            ${{ runner.temp }}/firmware/SHA256SUMS
+            ${{ runner.temp }}/firmware/revision.txt
+          retention-days: 30
