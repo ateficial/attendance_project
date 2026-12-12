@@ -27,6 +27,14 @@ Open the printed address in a private browser window. The terminal prints new si
 
 Use the [deployment and recovery guide](docs/deployment-and-handover.md) for staging and production. The demo does not provision real devices or send email.
 
+## Run the demo with the ESP32 LAN clock
+
+After the Windows setup above, stop the browser-only demo with Ctrl+C. Connect both devices to the same trusted private network. Run `Start-ESP32.cmd` from the project folder. This launcher expects the laptop at `192.168.1.100` and the attendance board at `192.168.1.2`. It requests Windows approval for a private inbound Node.js rule limited to that board and TCP ports 8451 (signed clock) and 8450 (HTTPS room API). Keep the launcher open.
+
+The launcher can reuse a previous pairing from `%LOCALAPPDATA%\AttendanceTerminal\tedata`. For a new pairing, install Git for Windows with OpenSSL. Enter the 2.4 GHz network name and password locally, then upload the generated sketch printed by the launcher to the RFID ESP32. Use the [Arduino libraries](hardware/README.md) with ESP32 core 3.3.8. The LAN sketch uses the diagram wiring, including RC522 SS 15, SCK 2, MOSI 0 and MISO 34. Keep the generated folder private.
+
+Wait for `Signed clock and authenticated HTTPS room state verified`, then reset the board. Expect `System ready` or `Terminal idle`. If the clock is rejected, run `Start-ESP32.cmd -Pair` and upload the new generated sketch. If it stays offline, check the board IP with B and confirm the router allows communication between Wi-Fi clients. The lecturer and TA PINs printed by this launcher apply to the temporary demo room during its scheduled classes.
+
 ## Run locally on Windows
 
 Install Node.js 24 and Python 3.11 or newer. From the repository root, start PocketBase in one PowerShell window.

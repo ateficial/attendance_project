@@ -1,8 +1,10 @@
 """Launch the built portal against an ephemeral, seeded PocketBase on loopback."""
 
 import argparse
+import hashlib
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -14,7 +16,7 @@ from urllib.request import Request, urlopen
 from verify_local import BACKEND, ROOT, pocketbase, port, run, stop, wait_ready
 
 
-def provision(origin, native):
+def provision(origin, native, terminal=None):
     token = pocketbase(origin, "/api/collections/_superusers/auth-with-password", "POST", native)["token"]
     seed = json.loads((BACKEND / "seed_data.json").read_text(encoding="utf-8"))
     student = seed["students"][0]
@@ -29,8 +31,12 @@ def provision(origin, native):
         body = {"role": role, "email": email, "password": password, "passwordConfirm": password}
         if profile:
             body[f"{role}_profile"] = profile
+        if terminal and role in ("professor", "ta"):
+            body["terminal_pin"] = str(secrets.randbelow(900000) + 100000)
         pocketbase(origin, "/api/collections/portal_accounts/records", "POST", body, token)
         accounts[role] = {"role": role, "email": email, "password": password}
+        if "terminal_pin" in body:
+            accounts[role]["pin"] = body["terminal_pin"]
 
     # Keep historical sessions intact. Use the backend's current Cairo term for the demo.
     schedule = "/api/custom/admin/schedule"
@@ -46,6 +52,17 @@ def provision(origin, native):
     ]
     draft = pocketbase(origin, schedule + "/save", "POST", {**scope, "entries": entries, "base_version_id": ""}, token)
     pocketbase(origin, schedule + "/publish", "POST", {"version_id": draft["data"]["version_id"]}, token)
+    if terminal:
+        # Register the paired board in this disposable database only.
+        credential = (terminal / "device-token.txt").read_text(encoding="utf-8-sig").strip()
+        if not re.fullmatch(r"dev_[A-Za-z0-9]{64}", credential):
+            raise ValueError("Invalid pairing. Run Start-ESP32.cmd -Pair and upload the new sketch.")
+        pocketbase(origin, "/api/collections/attendance_devices/records", "POST", {
+            "room_id": lecture["room_id"], "label": "Demo ESP32",
+            "token_hash": hashlib.sha256(credential.encode()).hexdigest(),
+        }, token)
+        room = next(item for item in seed["rooms"] if item["id"] == lecture["room_id"])
+        print("ESP32 demo room:", room["room_code"], flush=True)
     return accounts
 
 
@@ -66,12 +83,26 @@ def launch(args, root):
     server = subprocess.Popen([binary, "serve", "--http=" + listen, *flags], cwd=BACKEND, env=env,
                               stdout=subprocess.DEVNULL)
     preview = None
+    gateway = None
     try:
         wait_ready(origin, server)
         print("Loading the temporary demo database...", flush=True)
         seed_env = dict(env, PB_URL=origin, PB_ADMIN_EMAIL=native["identity"], PB_ADMIN_PASSWORD=native["password"])
         subprocess.run([node, "seed.js"], cwd=BACKEND, env=seed_env, check=True, timeout=180, stdout=subprocess.DEVNULL)
-        accounts = provision(origin, native)
+        accounts = provision(origin, native, args.terminal)
+        if args.terminal:
+            script = ROOT / "hardware/terminal_lan/gateway.mjs"
+            target = [args.laptop, args.terminal, listen.split(":")[1]]
+            gateway = subprocess.Popen([node, script, "serve", *target])
+            for _ in range(50):
+                if gateway.poll() is not None:
+                    raise RuntimeError("Check laptop IP and close any previous gateway on 8450/8451.")
+                try:
+                    with urlopen(f"http://{args.laptop}:8451/clock/" + "0" * 32, timeout=1):
+                        break
+                except OSError:
+                    time.sleep(0.1)
+            run([node, script, "check", *target])
         portal_port = str(port())
         portal = "http://127.0.0.1:" + portal_port
         preview = subprocess.Popen([node, vite, "preview", "--host", "127.0.0.1", "--port", portal_port, "--strictPort"],
@@ -91,11 +122,14 @@ def launch(args, root):
             return
         print(f"\nOpen {portal} in a private browser window. Press Ctrl+C here to discard demo data.\n")
         for account in accounts.values():
-            print(f"{account['role']:12} {account['email']:34} {account['password']}", flush=True)
-        while server.poll() is None and preview.poll() is None:
+            pin = f"  Room PIN {account['pin']}" if "pin" in account else ""
+            print(f"{account['role']:12} {account['email']:34} {account['password']}{pin}", flush=True)
+        while server.poll() is None and preview.poll() is None and (gateway is None or gateway.poll() is None):
             time.sleep(1)
         raise RuntimeError("A demo process stopped unexpectedly.")
     finally:
+        if gateway:
+            stop(gateway)
         if preview:
             stop(preview)
         stop(server)
@@ -103,6 +137,8 @@ def launch(args, root):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--terminal", type=Path, help="Local paired ESP32 configuration folder")
+    parser.add_argument("--laptop", default="192.168.1.100", help="Laptop address for the LAN gateway")
     parser.add_argument("--check", action="store_true", help="Test startup and shut down without showing passwords.")
     parser.add_argument("--pocketbase", default=BACKEND / ".runtime" / ("pocketbase.exe" if os.name == "nt" else "pocketbase"))
     try:
