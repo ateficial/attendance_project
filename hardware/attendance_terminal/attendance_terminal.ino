@@ -19,6 +19,23 @@
 namespace {
 using namespace TerminalConfig;
 
+#if defined(ATTENDANCE_DIAGRAM_WIRING)
+constexpr uint8_t RfidClock = 2;
+constexpr uint8_t RfidMiso = 34;
+constexpr uint8_t RfidMosi = 0;
+constexpr uint8_t RfidSelect = 15;
+constexpr uint8_t RfidReset = MFRC522::UNUSED_PIN;
+constexpr uint8_t GreenLed = 5;
+constexpr uint8_t RedLed = 19;
+constexpr uint8_t YellowLed = 4;
+constexpr uint8_t Buzzer = 18;
+constexpr uint8_t RowPins[] = {13, 14, 25, 26};
+constexpr uint8_t ColumnPins[] = {27, 32, 33, 23};
+constexpr uint8_t KeypadRowMode = INPUT_PULLUP;
+#else
+constexpr uint8_t RfidClock = 18;
+constexpr uint8_t RfidMiso = 19;
+constexpr uint8_t RfidMosi = 23;
 #if defined(ATTENDANCE_LEGACY_WIRING)
 constexpr uint8_t RfidSelect = 16;
 constexpr uint8_t RfidReset = 27;
@@ -37,6 +54,7 @@ constexpr uint8_t Buzzer = 33;
 constexpr uint8_t RowPins[] = {34, 35, 36, 39};
 constexpr uint8_t ColumnPins[] = {13, 14, 25, 26};
 constexpr uint8_t KeypadRowMode = INPUT;  // External 10 kΩ pull-up per row.
+#endif
 #endif
 constexpr char Keys[4][4] = {
   {'1', '2', '3', 'A'}, {'4', '5', '6', 'B'},
@@ -575,6 +593,9 @@ void handleCard(uint32_t now) {
 }
 
 void render(uint32_t now) {
+#if defined(ATTENDANCE_DIAGRAM_WIRING)
+  digitalWrite(YellowLed, !hasSession() && !signaling ? HIGH : LOW);
+#endif
   if (noticeVisible && elapsed(now, noticeStarted, NoticeMs)) noticeVisible = false;
   if (!hardwareReady) {
     draw("Startup failed", "Restart terminal");
@@ -609,6 +630,9 @@ void setup() {
     pinMode(output, OUTPUT);
     digitalWrite(output, LOW);
   }
+#if defined(ATTENDANCE_DIAGRAM_WIRING)
+  pinMode(YellowLed, OUTPUT);
+#endif
 
   Wire.begin(21, 22);
   lcd.init();
@@ -625,7 +649,7 @@ void setup() {
     pinMode(column, OUTPUT_OPEN_DRAIN);
     digitalWrite(column, HIGH);
   }
-  SPI.begin(18, 19, 23, RfidSelect);
+  SPI.begin(RfidClock, RfidMiso, RfidMosi, RfidSelect);
   reader.PCD_Init();
 
   requestQueue = xQueueCreate(1, sizeof(Request));

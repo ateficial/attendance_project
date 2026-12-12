@@ -36,6 +36,33 @@ For a terminal assembled with the original GPIO assignments, uncomment `#define 
 
 Keep the SPI data lines, I²C lines and module power connections from the main wiring table. GPIO0, GPIO2, GPIO12 and GPIO15 affect boot configuration. Keep keys released during reset and use driver circuits that preserve the board's reset levels. If the board fails to boot or flash, power it down and disconnect the peripherals before retrying. [ESP32 boot mode selection](https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/boot-mode-selection.html)
 
+### Two-board camera diagram wiring
+
+For the terminal with three LEDs shown alongside the OV7670 camera, set `ATTENDANCE_DIAGRAM_WIRING` in `terminal_config.h`.
+
+| Module | Signal | ESP32 connection |
+| --- | --- | --- |
+| RC522 | SCK, MISO, MOSI, SDA/SS | GPIO2, GPIO34, GPIO0, GPIO15 |
+| RC522 | RST, power | Tie RST to 3.3 V. Power the module at 3.3 V. |
+| LCD backpack | SDA, SCL | GPIO21 and GPIO22 through a level shifter for a 5 V backpack. |
+| Keypad | R1–R4, C1–C4 | GPIO13, GPIO14, GPIO25, GPIO26 for the rows. GPIO27, GPIO32, GPIO33, GPIO23 for the columns. |
+| LEDs | Green, red, yellow | GPIO5, GPIO19, GPIO4, each through its own 330 Ω series resistor. |
+| Buzzer | Active-high control | GPIO18 through a low-side transistor or suitable driver. |
+
+Connect all grounds. GPIO0 and GPIO2 affect upload mode. If the port connects but the upload cannot enter download mode, check those lines and power down before temporarily disconnecting the reader. The camera pilot uses Wi-Fi and the room session, so UART wiring between the boards is optional for this setup.
+
+#### Test with the local portal on Windows
+
+Keep PocketBase and the portal running on localhost. Run these commands from the project root and enter the laptop's IPv4 address on the 2.4 GHz network used by the ESP32.
+
+```powershell
+$lanAddress = Read-Host 'IPv4 address of the laptop on the ESP32 network'
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\hardware\terminal_bench\prepare.ps1 -LanAddress $lanAddress
+node .\hardware\terminal_bench\gateway.mjs $lanAddress
+```
+
+The preparation script prompts for the room code, local portal administrator credentials, and Wi-Fi details, then creates the terminal's private configuration. Leave the gateway running while testing. The gateway forwards the terminal's four device routes to loopback PocketBase. Select the port for the attendance board in Arduino IDE and upload the sketch using **ESP32 Dev Module**. On the LCD, wait for `System ready` or the name of an active class. Open a published test class for that room with the instructor PIN followed by `#`, or join the class already opened by the camera app. Tap an active test card assigned to a student on the roster. Confirm `Card recorded`, tap the card again, and check that the attendance view shows one entry.
+
 ## Build and configure
 
 Use Arduino CLI or Arduino IDE with Espressif’s ESP32 board package **3.3.8**. Install **MFRC522 1.4.12**, **ArduinoJson 7.4.3** and **LiquidCrystal_I2C 2.0.0** by Martin Kubovčík and Frank de Brabander. WiFi, WiFiClientSecure, HTTPClient, Wire and SPI are supplied by the ESP32 core. This sketch scans the keypad directly. [ESP32 core release](https://github.com/espressif/arduino-esp32/releases/tag/3.3.8) · [LCD library](https://github.com/markub3327/LiquidCrystal_I2C)

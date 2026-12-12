@@ -1,4 +1,6 @@
 import ctypes
+import os
+from camera_source import camera_settings
 from ctypes import wintypes
 from collections import deque
 from queue import Empty, SimpleQueue
@@ -44,6 +46,7 @@ class CameraApp:
         self.approval = None
         self.tab = "registration"
         self.photo = None
+        self.preview_size = (900, 740)
 
         self.code = tk.StringVar()
         self.device_token = tk.StringVar()
@@ -124,7 +127,7 @@ class CameraApp:
         view.grid(row=0, column=1, sticky="nsew")
         feed_header = tk.Frame(view, bg=DARK, padx=12, pady=8)
         feed_header.pack(fill="x")
-        self.text(feed_header, "Camera preview", bold=True, color=WHITE, bg=DARK).pack(side="left")
+        self.text(feed_header, "Camera preview · ESP32 V10", bold=True, color=WHITE, bg=DARK).pack(side="left")
         self.text(feed_header, variable=self.counters, color="#C6E3CA", bg=DARK).pack(side="right")
         self.canvas = tk.Canvas(view, bg=VIDEO, highlightthickness=0)
         self.canvas.pack(fill="both", expand=True)
@@ -257,10 +260,11 @@ class CameraApp:
         if self.stop_requested.is_set():
             return
         with open_camera(cv, 0) as capture:
+            first_frame = read_frame(cv, capture)
             self.messages.put(("camera", "Enrollment camera live"))
             self.messages.put(("status", "Keep one face in frame. Turn slightly between samples."))
             while not self.stop_requested.is_set():
-                frame = enrollment.preview(read_frame(cv, capture))
+                frame = enrollment.preview(first_frame, self.preview_size)
                 if self.sample_requested.is_set():
                     self.sample_requested.clear()
                     enrollment.capture_sample()
@@ -268,6 +272,7 @@ class CameraApp:
                 self.frames.append((frame, count, enrollment.face is not None, None))
                 if count == SAMPLES:
                     break
+                first_frame = read_frame(cv, capture)
         if not self.stop_requested.is_set() and len(enrollment.samples) == SAMPLES:
             self.messages.put(("saving", "Saving the approved face enrollment…"))
             enrollment.complete()
@@ -295,14 +300,16 @@ class CameraApp:
         if self.stop_requested.is_set():
             return
         with open_camera(cv, 0) as capture:
+            first_frame = read_frame(cv, capture)
             self.messages.put(("camera", "Preview live" if api is None else "Recording attendance"))
             self.messages.put(("status", "Align your face with the camera." if api is None else "Recognized students are checked in to this class."))
             while not self.stop_requested.is_set():
-                frame = recognition.preview(read_frame(cv, capture))
+                frame = recognition.preview(first_frame, self.preview_size)
                 self.frames.append((frame, None, False, (recognition.face_count, len(recognition.seen))))
                 if not recognition.record_matches(lambda value: self.messages.put(("status", value))):
                     self.messages.put(("status", "The class ended. The camera has stopped."))
                     break
+                first_frame = read_frame(cv, capture)
 
     def start(self, task, work, *args):
         if self.task is not None:
@@ -333,7 +340,10 @@ class CameraApp:
         self.set_status("Stopping the camera…")
 
     def center_preview(self, _event=None):
-        x, y = self.canvas.winfo_width() // 2, self.canvas.winfo_height() // 2
+        width, height = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if width >= 160 and height >= 160:
+            self.preview_size = (width, height)
+        x, y = width // 2, height // 2
         self.canvas.coords(self.image, x, y)
         self.canvas.coords(self.placeholder, x, y)
 
@@ -360,7 +370,7 @@ class CameraApp:
 
     def show_frame(self, frame):
         image = Image.fromarray(frame[:, :, ::-1])
-        image.thumbnail((max(1, self.canvas.winfo_width() - 12), max(1, self.canvas.winfo_height() - 12)), Image.Resampling.BILINEAR)
+        image.thumbnail((max(1, self.canvas.winfo_width()), max(1, self.canvas.winfo_height())), Image.Resampling.BICUBIC)
         self.photo = ImageTk.PhotoImage(image)
         self.canvas.itemconfigure(self.image, image=self.photo)
         self.canvas.itemconfigure(self.placeholder, state="hidden")
@@ -408,6 +418,7 @@ class CameraApp:
 
 
 def main():
+    camera_settings()  # Validate shared configuration before opening the app.
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.CreateMutexW.argtypes = [ctypes.c_void_p, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.CreateMutexW.restype = wintypes.HANDLE

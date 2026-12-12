@@ -31,7 +31,7 @@ Open the [local portal](http://127.0.0.1:3000). Keep both PowerShell windows ope
 | [`backend/pocketbase/`](backend/README.md) | PocketBase migrations, timetable and attendance APIs, and synthetic demo fixture |
 | [`hardware/`](hardware/README.md) | ESP32 firmware, keypad and RC522 wiring, and room device setup |
 | [`hardware/camera_pilot/`](hardware/camera_pilot/README.md) | Optional Windows camera pilot with local face enrollment |
-| [`docs/`](docs/deployment-and-handover.md) and [`ops/`](ops/) | Deployment, backups, and release verification |
+| [`docs/`](docs/deployment-and-handover.md) and [`ops/`](ops/) | Deployment, backups, release verification, and the [local hardware handoff](docs/hardware-handoff.md) |
 
 ## Verify the app
 
