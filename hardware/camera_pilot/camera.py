@@ -1,4 +1,12 @@
 import argparse
+import os
+from urllib.request import Request, build_opener, ProxyHandler
+from camera_source import camera_settings
+from session_api import NoRedirect
+from urllib.error import URLError
+from urllib.parse import urlsplit, urlunsplit
+from http.client import HTTPException
+from threading import Condition, Event, Thread
 import re
 import sys
 import time
@@ -11,10 +19,17 @@ from session_api import CameraSession
 from templates import load_templates, save_templates
 
 
-WINDOW = "Laptop camera attendance"
+WINDOW = "Smart Attendance - Camera Preview"
+PREVIEW_WIDTH = 900
+PREVIEW_HEIGHT = 740
+PREVIEW_HEADER = 42
+PREVIEW_MARGIN = 8
+PREVIEW_DENOISE = os.environ.get("ATTENDANCE_PREVIEW_DENOISE", "0") == "1"
+PREVIEW_FLIP_HORIZONTAL = True  # Display only; recognition uses the original frame.
 SAMPLES = 5
 CONFIRM_FRAMES = 5
-MIN_FACE_SIZE = 80
+MIN_FACE_SIZE = 0  # Native pixels, not enlarged preview.
+CAMERA_TRANSPORT = "bmp"  # Clean default: buffered BMP snapshots. Optional: stream.
 MIN_SIMILARITY = 0.50
 MIN_MARGIN = 0.08
 
@@ -31,9 +46,17 @@ class Vision:
 
     def faces(self, frame):
         height, width = frame.shape[:2]
-        self.detector.setInputSize((width, height))
-        _, faces = self.detector.detect(frame)
-        return faces if faces is not None else []
+        # Upsample only detector input; all coordinates map back to native pixels.
+        factor = 2 if max(width, height) <= 160 else 1
+        source = self.cv.resize(frame, (width * factor, height * factor),
+                                interpolation=self.cv.INTER_CUBIC) if factor > 1 else frame
+        self.detector.setInputSize((width * factor, height * factor))
+        _, faces = self.detector.detect(source)
+        if faces is None:
+            return []
+        faces = faces.copy()
+        faces[:, :14] /= factor  # box and five landmarks; leave confidence untouched
+        return faces
 
     def embedding(self, frame, face):
         aligned = self.recognizer.alignCrop(frame, face)
@@ -80,14 +103,209 @@ def confirm_matches(previous, candidates):
     return current
 
 
+class ESP32Camera:
+    """Read V10's single-frame 24-bit BMP endpoint on the local network."""
+    def __init__(self, cv, url, rotation=270, attempts=3):
+        import numpy as np
+        self.cv = cv
+        self.np = np
+        self.url = url
+        self.rotation = rotation
+        self.attempts = attempts
+        self.opener = build_opener(ProxyHandler({}), NoRedirect())
+
+    def read(self):
+        last_error = None
+        for attempt in range(self.attempts):
+            try:
+                request = Request(self.url, headers={"Cache-Control": "no-cache"})
+                with self.opener.open(request, timeout=5) as response:
+                    # V10: 54-byte BMP header + 160*120*3 bytes.
+                    data = response.read(57655)
+                if len(data) != 57654 or data[:2] != b"BM":
+                    raise ValueError("Expected a 160x120 BMP from ESP32 V10 /capture")
+                frame = self.cv.imdecode(self.np.frombuffer(data, dtype=self.np.uint8), self.cv.IMREAD_COLOR)
+                if frame is None or frame.shape != (120, 160, 3):
+                    raise ValueError("Invalid BMP frame dimensions")
+                if self.rotation == 90:
+                    frame = self.cv.rotate(frame, self.cv.ROTATE_90_CLOCKWISE)
+                elif self.rotation == 180:
+                    frame = self.cv.rotate(frame, self.cv.ROTATE_180)
+                elif self.rotation == 270:
+                    frame = self.cv.rotate(frame, self.cv.ROTATE_90_COUNTERCLOCKWISE)
+                return True, frame
+            except (OSError, URLError, ValueError, HTTPException, self.cv.error) as exc:
+                last_error = exc
+                if attempt + 1 < self.attempts:
+                    time.sleep(0.2)
+        raise RuntimeError(f"ESP32 camera unavailable at {self.url}: {last_error}. Stop the browser stream and check the camera IP.")
+
+    def release(self):
+        self.opener.close()
+
+
+
+class ESP32BufferedCamera:
+    """Fetch the original BMP format in one worker; publish only the latest frame.
+
+    Network acquisition overlaps face detection. No simultaneous HTTP requests,
+    no RAW frame boundary assumptions, no reuse of a frame for confirmation.
+    """
+    def __init__(self, cv, url, rotation=270):
+        self.url = url
+        self.stop = Event()
+        self.condition = Condition()
+        self.latest = None
+        self.sequence = self.consumed = 0
+        self.last_error = "Waiting for first BMP"
+        self.worker = Thread(target=self._receive, args=(cv, url, rotation), daemon=True)
+        self.worker.start()
+
+    def _receive(self, cv, url, rotation):
+        capture = ESP32Camera(cv, url, rotation, attempts=1)
+        try:
+            while not self.stop.is_set():
+                try:
+                    ok, frame = capture.read()
+                    if not ok or frame is None:
+                        raise RuntimeError("No BMP frame")
+                    with self.condition:
+                        if self.stop.is_set():
+                            break
+                        self.latest = (time.monotonic(), frame)
+                        self.sequence += 1
+                        self.condition.notify_all()
+                    # Let the single-client ESP32 HTTP server finish its request.
+                    self.stop.wait(0.015)
+                except (RuntimeError, OSError, ValueError, HTTPException, cv.error) as exc:
+                    with self.condition:
+                        self.latest = None
+                        self.last_error = str(exc)
+                        self.condition.notify_all()
+                    self.stop.wait(0.25)
+        finally:
+            capture.release()
+
+    def read(self):
+        deadline = time.monotonic() + 10
+        with self.condition:
+            while not self.stop.is_set():
+                if self.latest is not None and self.sequence != self.consumed:
+                    received, frame = self.latest
+                    self.consumed = self.sequence
+                    if time.monotonic() - received <= 0.75:
+                        return True, frame
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError(f"ESP32 BMP unavailable at {self.url}: {self.last_error}. Close all other camera viewers.")
+                self.condition.wait(remaining)
+        return False, None
+
+    def release(self):
+        self.stop.set()
+        with self.condition:
+            self.condition.notify_all()
+        self.worker.join(timeout=6)
+
+
+def decode_v10_raw(cv, np, data, rotation):
+    """Match V10's full-range YUYV-to-BGR BMP conversion exactly."""
+    if len(data) != 38400:
+        raise ValueError("Expected a complete 38400-byte V10 RAW frame")
+    pairs = np.frombuffer(data, dtype=np.uint8).reshape(120, 80, 4).astype(np.int32)
+    y = pairs[:, :, (0, 2)]
+    u = pairs[:, :, 1:2] - 128
+    v = pairs[:, :, 3:4] - 128
+    b = y + ((454 * u) >> 8)
+    g = y - ((88 * u + 183 * v) >> 8)
+    r = y + ((359 * v) >> 8)
+    frame = np.stack((b, g, r), axis=-1).clip(0, 255).astype(np.uint8).reshape(120, 160, 3)
+    rotations = {90: cv.ROTATE_90_CLOCKWISE, 180: cv.ROTATE_180,
+                 270: cv.ROTATE_90_COUNTERCLOCKWISE}
+    return cv.rotate(frame, rotations[rotation]) if rotation else frame
+
+
+class ESP32StreamCamera:
+    """One TCP stream, drained by a worker; only the newest unread frame is used."""
+    FRAME_BYTES = 38400
+
+    def __init__(self, cv, url, rotation=270):
+        import numpy as np
+        self.cv, self.np, self.rotation = cv, np, rotation
+        parts = urlsplit(url)
+        self.url = urlunsplit((parts.scheme, parts.netloc, "/stream", "", ""))
+        self.stop = Event()
+        self.condition = Condition()
+        self.latest = None
+        self.sequence = self.consumed = 0
+        self.last_error = "Waiting for first frame"
+        self.worker = Thread(target=self._receive, daemon=True)
+        self.worker.start()
+
+    def _receive(self):
+        opener = build_opener(ProxyHandler({}), NoRedirect())
+        try:
+            while not self.stop.is_set():
+                try:
+                    request = Request(self.url, headers={"Cache-Control": "no-cache"})
+                    with opener.open(request, timeout=3) as response:
+                        if response.headers.get_content_type() != "application/octet-stream":
+                            raise ValueError("Expected V10 RAW /stream, not JPEG or HTML")
+                        data = bytearray()
+                        while not self.stop.is_set():
+                            block = response.read1(self.FRAME_BYTES - len(data))
+                            if not block:
+                                raise OSError("RAW stream closed")
+                            data.extend(block)
+                            if len(data) == self.FRAME_BYTES:
+                                # Publish raw bytes, not a growing queue of decoded images.
+                                with self.condition:
+                                    self.latest = (time.monotonic(), bytes(data))
+                                    self.sequence += 1
+                                    self.condition.notify_all()
+                                data.clear()
+                except (OSError, URLError, ValueError, HTTPException) as exc:
+                    with self.condition:
+                        self.latest = None
+                        self.last_error = str(exc)
+                        self.condition.notify_all()
+                    self.stop.wait(0.25)
+        finally:
+            opener.close()
+
+    def read(self):
+        deadline = time.monotonic() + 10
+        with self.condition:
+            while not self.stop.is_set():
+                if self.latest is not None and self.sequence != self.consumed:
+                    received, data = self.latest
+                    self.consumed = self.sequence
+                    if time.monotonic() - received <= 0.75:
+                        break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError(f"ESP32 stream unavailable at {self.url}: {self.last_error}. Close other camera viewers.")
+                self.condition.wait(remaining)
+            else:
+                return False, None
+        return True, decode_v10_raw(self.cv, self.np, data, self.rotation)
+
+    def release(self):
+        self.stop.set()
+        with self.condition:
+            self.condition.notify_all()
+        self.worker.join(timeout=4)
+
+
 @contextmanager
-def open_camera(cv, index):
-    capture = cv.VideoCapture(index)
+def open_camera(cv, index=0):
+    # ESP32 only: never silently switch to the laptop camera.
+    url, rotation = camera_settings()
+    transport = os.environ.get("ATTENDANCE_CAMERA_TRANSPORT", CAMERA_TRANSPORT).lower()
+    if transport not in ("stream", "bmp"):
+        raise RuntimeError("ATTENDANCE_CAMERA_TRANSPORT must be stream or bmp.")
+    capture = (ESP32StreamCamera if transport == "stream" else ESP32BufferedCamera)(cv, url, rotation)
     try:
-        if not capture.isOpened():
-            raise RuntimeError(f"Could not open camera {index}. Close other camera apps and check Windows camera access.")
-        capture.set(cv.CAP_PROP_FRAME_WIDTH, 1280)
-        capture.set(cv.CAP_PROP_FRAME_HEIGHT, 720)
         yield capture
     finally:
         capture.release()
@@ -103,9 +321,80 @@ def read_frame(cv, capture):
     return frame
 
 
+def display_frame(cv, frame, size=None):
+    """Fit the full frame into the viewport without cropping or changing recognition input."""
+    import numpy as np
+
+    height, width = frame.shape[:2]
+    canvas_width, canvas_height = size or (PREVIEW_WIDTH, PREVIEW_HEIGHT)
+    available_width = canvas_width - 2 * PREVIEW_MARGIN
+    available_height = canvas_height - PREVIEW_HEADER - PREVIEW_MARGIN
+    scale = min(available_width / width, available_height / height)
+    new_width = max(1, round(width * scale))
+    new_height = max(1, round(height * scale))
+
+    # Suppress small color speckles without changing the recognition input.
+    source = frame
+    if PREVIEW_DENOISE and max(width, height) <= 320:
+        y, cr, cb = cv.split(cv.cvtColor(frame, cv.COLOR_BGR2YCrCb))
+        source = cv.cvtColor(cv.merge((y, cv.medianBlur(cr, 3), cv.medianBlur(cb, 3))),
+                             cv.COLOR_YCrCb2BGR)
+
+    resized = cv.resize(source, (new_width, new_height),
+                        interpolation=cv.INTER_CUBIC if scale > 1 else cv.INTER_AREA)
+    if PREVIEW_FLIP_HORIZONTAL:
+        resized = cv.flip(resized, 1)
+    left = (canvas_width - new_width) // 2
+    top = PREVIEW_HEADER + (available_height - new_height) // 2
+    preview = np.full((canvas_height, canvas_width, 3), (24, 24, 24), dtype=np.uint8)
+    preview[top:top + new_height, left:left + new_width] = resized
+    cv.rectangle(preview, (left - 1, top - 1),
+                 (left + new_width, top + new_height), (75, 75, 75), 1)
+    cv.line(preview, (PREVIEW_MARGIN, PREVIEW_HEADER - 5),
+            (canvas_width - PREVIEW_MARGIN, PREVIEW_HEADER - 5), (65, 65, 65), 1)
+    sx = new_width / width
+    if PREVIEW_FLIP_HORIZONTAL:
+        return preview, -sx, new_height / height, left + new_width, top
+    return preview, sx, new_height / height, left, top
+
+
+def display_face(face, sx, sy, left, top):
+    box = face.copy()
+    # Negative scale represents a horizontal display flip, not a flipped model input.
+    box[0] = (box[0] + box[2] if sx < 0 else box[0]) * sx + left
+    box[1] = box[1] * sy + top
+    box[2] *= abs(sx)
+    box[3] *= sy
+    return box
+
+
+def setup_preview_window(cv):
+    # Allow resizing and maximize. The rendered canvas follows the actual viewport.
+    cv.namedWindow(WINDOW, cv.WINDOW_NORMAL | cv.WINDOW_FREERATIO)
+    cv.resizeWindow(WINDOW, PREVIEW_WIDTH, PREVIEW_HEIGHT)
+    cv.waitKey(1)
+
+
+def preview_window_size(cv):
+    """Read the current drawable viewport, not the original requested size."""
+    try:
+        _, _, width, height = cv.getWindowImageRect(WINDOW)
+        if width >= 100 and height >= 100:
+            return width, height
+    except (cv.error, AttributeError):
+        pass
+    return PREVIEW_WIDTH, PREVIEW_HEIGHT
+
+
 def caption(cv, frame, label, x, y):
-    cv.putText(frame, label, (x, y), cv.FONT_HERSHEY_SIMPLEX, 0.65, (10, 10, 10), 4, cv.LINE_AA)
-    cv.putText(frame, label, (x, y), cv.FONT_HERSHEY_SIMPLEX, 0.65, (245, 245, 245), 1, cv.LINE_AA)
+    font = cv.FONT_HERSHEY_SIMPLEX
+    scale = 0.8
+    text_width = cv.getTextSize(label, font, scale, 1)[0][0]
+    available = max(1, frame.shape[1] - x - 8)
+    if text_width > available:
+        scale *= available / text_width
+    cv.putText(frame, label, (x, y), font, scale, (10, 10, 10), 4, cv.LINE_AA)
+    cv.putText(frame, label, (x, y), font, scale, (245, 245, 245), 1, cv.LINE_AA)
 
 
 def annotate(cv, frame, face, label, matched=False):
@@ -113,13 +402,13 @@ def annotate(cv, frame, face, label, matched=False):
     color = (100, 220, 120) if matched else (35, 190, 250)
     cv.rectangle(frame, (x, y), (x + width, y + height), color, 2)
     if label:
-        caption(cv, frame, label, max(x, 0), max(y - 8, 45))
+        caption(cv, frame, label, max(x, 0), max(y - 8, PREVIEW_HEADER + 20))
 
 
 def window_key(cv, frame):
     cv.imshow(WINDOW, frame)
     key = cv.waitKey(1) & 0xff
-    if key in (27, ord("q")) or cv.getWindowProperty(WINDOW, cv.WND_PROP_VISIBLE) < 1:
+    if key in (27, ord("q"), ord("Q")) or cv.getWindowProperty(WINDOW, cv.WND_PROP_VISIBLE) < 1:
         return ord("q")
     return key
 
@@ -138,14 +427,15 @@ class EnrollmentCapture:
         self.frame = None
         self.face = None
 
-    def preview(self, frame):
+    def preview(self, frame, size=None):
         faces = self.vision.faces(frame)
         self.frame = frame
         self.face = faces[0] if len(faces) == 1 and min(faces[0][2:4]) >= MIN_FACE_SIZE else None
-        preview = frame.copy()
+        preview, sx, sy, left, top = display_frame(self.vision.cv, frame, size)
         for face in faces:
-            label = "Ready" if self.face is not None else "Align one face"
-            annotate(self.vision.cv, preview, face, label, self.face is not None)
+            label = ("Ready" if self.face is not None else
+                     f"Move closer ({int(min(face[2:4]))}/{MIN_FACE_SIZE}px)" if len(faces) == 1 and min(face[2:4]) < MIN_FACE_SIZE else "Align one face")
+            annotate(self.vision.cv, preview, display_face(face, sx, sy, left, top), label, self.face is not None)
         return preview
 
     def capture_sample(self):
@@ -191,8 +481,13 @@ class RecognitionCapture:
         self.seen = set()
         self.face_count = 0
         self.last_roster_check = time.monotonic()
+        self.last_processed = None
 
-    def preview(self, frame):
+    def preview(self, frame, size=None):
+        now = time.monotonic()
+        if self.last_processed is not None and now - self.last_processed > 1.5:
+            self.previous.clear()
+        self.last_processed = now
         faces = self.vision.faces(frame)
         self.face_count = len(faces)
         identities = [self.matcher.identify(self.vision.embedding(frame, face))
@@ -201,13 +496,15 @@ class RecognitionCapture:
         self.previous = confirm_matches(self.previous, candidates)
         self.confirmed = {student for student, (_, frames) in self.previous.items() if frames >= CONFIRM_FRAMES}
         self.seen.update(self.confirmed)
+        preview, sx, sy, left, top = display_frame(self.vision.cv, frame, size)
         for face, student in zip(faces, identities):
+            box = display_face(face, sx, sy, left, top)
             if student in self.confirmed:
-                annotate(self.vision.cv, frame, face, "", matched=True)
-                self.labels.draw(frame, face, self.profiles.get(student, {}))
+                annotate(self.vision.cv, preview, box, "", matched=True)
+                self.labels.draw(preview, box, self.profiles.get(student, {}))
             else:
-                annotate(self.vision.cv, frame, face, "Checking" if student in self.previous else "Unknown")
-        return frame
+                annotate(self.vision.cv, preview, box, f"Move closer ({int(min(face[2:4]))}/{MIN_FACE_SIZE}px)" if min(face[2:4]) < MIN_FACE_SIZE else "Checking" if student in self.previous else "Unknown")
+        return preview
 
     def record_matches(self, report):
         if self.api is None:
@@ -240,8 +537,9 @@ def enroll(index, origin):
     print("Press Space for five slightly different angles. Only the volunteer should be visible. Q cancels.")
     try:
         with open_camera(cv, index) as capture:
+            setup_preview_window(cv)
             while len(enrollment.samples) < SAMPLES:
-                preview = enrollment.preview(read_frame(cv, capture))
+                preview = enrollment.preview(read_frame(cv, capture), preview_window_size(cv))
                 caption(cv, preview, f"Enrollment {len(enrollment.samples)}/{SAMPLES} | Space to capture | Q to cancel", 10, 25)
                 key = window_key(cv, preview)
                 if key == ord("q"):
@@ -264,8 +562,9 @@ def scan(index, api=None, state=None):
 
     try:
         with open_camera(cv, index) as capture:
+            setup_preview_window(cv)
             while True:
-                frame = recognition.preview(read_frame(cv, capture))
+                frame = recognition.preview(read_frame(cv, capture), preview_window_size(cv))
                 caption(cv, frame, f"{mode} | Faces {recognition.face_count} | Seen {len(recognition.seen)} | Q to quit", 10, 25)
                 if window_key(cv, frame) == ord("q"):
                     break

@@ -1,5 +1,8 @@
 #pragma once
 
+// Uncomment for the three-LED wiring shown in the two-board camera diagram.
+// #define ATTENDANCE_DIAGRAM_WIRING
+
 // Uncomment for a terminal assembled with the original GPIO assignments.
 // #define ATTENDANCE_LEGACY_WIRING
 
