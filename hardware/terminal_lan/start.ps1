@@ -53,15 +53,21 @@ if ($Pair -or !(Test-Path $tokenFile)) {
         $token = if (Test-Path $tokenFile) { [IO.File]::ReadAllText($tokenFile).Trim() } else {
             'dev_' + [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
         }
-        $sketch = Write-TerminalSketch $laptop $token $wifi
+        $null = Write-TerminalSketch $laptop $token $wifi
         [IO.File]::WriteAllText($tokenFile, $token, $utf8)
-        Write-Host "Upload the generated sketch to the attendance ESP32 once: $sketch"
     } finally {
         $secret.Dispose()
         $wifi = $null
         $token = $null
     }
 }
+$sketchFolder = Join-Path $state $sketchName
+$sketch = Join-Path $sketchFolder "$sketchName.ino"
+if (!(Test-Path -LiteralPath $sketch) -or !(Test-Path -LiteralPath (Join-Path $sketchFolder 'terminal_config.h'))) {
+    throw 'The generated sketch or its local header is missing. Run Start-ESP32.cmd -Pair.'
+}
+Write-Host "In Arduino IDE, use File > Open and paste this full path:"
+Write-Host $sketch
 foreach ($file in 'ca.pem','server.pem','server-key.pem') {
     if (!(Test-Path (Join-Path $state $file))) { throw "Missing $file. Run Start-ESP32.cmd -Pair and upload the new sketch." }
 }

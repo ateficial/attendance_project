@@ -1,11 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import { isIPv4 } from 'node:net';
 import { join } from 'node:path';
 
-const [mode, host, directory, backendPort] = process.argv.slice(2);
+const [mode, host, directory, backendPort, readyFile] = process.argv.slice(2);
 const clockPort = 8451;
 const apiPort = 8450;
 const routes = new Map([
@@ -140,9 +140,14 @@ try {
       server.on('error', reject);
       server.listen(port, host, resolve);
     })));
+    if (readyFile) writeFileSync(readyFile, '', { flag: 'wx' });
     console.log(`Attendance HTTPS on ${host}:${apiPort} and signed clock on ${host}:${clockPort}.`);
   }
 } catch (error) {
-  console.error(error.message);
+  if (error.code === 'EADDRINUSE') {
+    console.error(`TCP port ${error.port} is already in use on ${host}. Close the previous attendance launcher or gateway, then retry.`);
+  } else {
+    console.error(error.message);
+  }
   process.exit(1);
 }

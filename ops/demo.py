@@ -85,23 +85,25 @@ def launch(args, root):
     preview = None
     gateway = None
     try:
+        if args.terminal:
+            script = ROOT / "hardware/terminal_lan/gateway.mjs"
+            target = [args.laptop, args.terminal, listen.split(":")[1]]
+            ready_file = root / "gateway-ready"
+            gateway = subprocess.Popen([node, script, "serve", *target, ready_file])
+            # An old gateway can answer probes. Wait for this child to bind both ports.
+            deadline = time.monotonic() + 8
+            while not ready_file.is_file():
+                if gateway.poll() is not None:
+                    raise SystemExit("The ESP32 gateway could not start. See the error above.")
+                if time.monotonic() >= deadline:
+                    raise SystemExit("The ESP32 gateway did not finish starting.")
+                time.sleep(0.1)
         wait_ready(origin, server)
         print("Loading the temporary demo database...", flush=True)
         seed_env = dict(env, PB_URL=origin, PB_ADMIN_EMAIL=native["identity"], PB_ADMIN_PASSWORD=native["password"])
         subprocess.run([node, "seed.js"], cwd=BACKEND, env=seed_env, check=True, timeout=180, stdout=subprocess.DEVNULL)
         accounts = provision(origin, native, args.terminal)
-        if args.terminal:
-            script = ROOT / "hardware/terminal_lan/gateway.mjs"
-            target = [args.laptop, args.terminal, listen.split(":")[1]]
-            gateway = subprocess.Popen([node, script, "serve", *target])
-            for _ in range(50):
-                if gateway.poll() is not None:
-                    raise RuntimeError("Check laptop IP and close any previous gateway on 8450/8451.")
-                try:
-                    with urlopen(f"http://{args.laptop}:8451/clock/" + "0" * 32, timeout=1):
-                        break
-                except OSError:
-                    time.sleep(0.1)
+        if gateway:
             run([node, script, "check", *target])
         portal_port = str(port())
         portal = "http://127.0.0.1:" + portal_port
