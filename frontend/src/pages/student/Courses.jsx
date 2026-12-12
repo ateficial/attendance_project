@@ -97,7 +97,9 @@ export default function Courses() {
 
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--color-text-secondary)]">Attendance</span>
-                    <Badge variant={attendanceVariant(rate)} showDot={false}>{rate.toFixed(1)}%</Badge>
+                    {course.total_lectures > 0
+                      ? <Badge variant={attendanceVariant(rate)} showDot={false}>{rate.toFixed(1)}%</Badge>
+                      : <span>—</span>}
                   </div>
                 </div>
               </Card>

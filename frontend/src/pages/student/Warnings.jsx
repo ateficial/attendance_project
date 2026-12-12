@@ -79,7 +79,7 @@ export default function Warnings() {
   }
 
   const overallPct = Number(dashboard?.overall_attendance_pct || 0);
-  const overallLevel = dashboard?.warning_status?.level || warningData.overall_status || 'critical';
+  const overallLevel = warningData.overall_status === 'good' ? 'ok' : warningData.overall_status;
 
   return (
     <div className="space-y-6">

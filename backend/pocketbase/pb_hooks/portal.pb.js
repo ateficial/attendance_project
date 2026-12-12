@@ -280,15 +280,17 @@ routerAdd("GET", "/api/custom/student/history", (c) => {
         ? { studentId: studentId, subjectId: courseId }
         : { studentId: studentId };
 
-    const rows = $app.findRecordsByFilter("attendance_records", baseFilter, "-check_in_time", 300, 0, params);
+    // Filters and exports operate on the full history, including previous terms.
+    const rows = $app.findRecordsByFilter("attendance_records", baseFilter, "-check_in_time,-id", 0, 0, params);
+    const subjects = new Map();
     const records = rows.map((row) => {
-        let subject = null;
-        try {
-            subject = $app.findRecordById("subjects", row.getString("subject_id"));
-        } catch (e) {
-            // keep partial row
+        const subjectId = row.getString("subject_id");
+        if (!subjects.has(subjectId)) {
+            let item = null;
+            try { item = $app.findRecordById("subjects", subjectId); } catch (_) { /* historical record */ }
+            subjects.set(subjectId, item);
         }
-
+        const subject = subjects.get(subjectId);
         return {
             id: row.getString("id"),
             status: row.getString("status"),
@@ -336,8 +338,8 @@ routerAdd("GET", "/api/custom/student/courses", (c) => {
         return c.json(404, { status: "error", code: "STUDENT_NOT_FOUND", message: "Student not found" });
     }
 
-    const registered = student.get("registered_courses");
-    let courseIds = Array.isArray(registered) ? registered.filter(Boolean) : [];
+    const domain = require(__hooks + "/attendance-domain.js");
+    let courseIds = Array.from(domain.enrollments(student));
 
     if (courseIds.length === 0) {
         const attendanceRows = $app.findRecordsByFilter(
@@ -383,7 +385,7 @@ routerAdd("GET", "/api/custom/student/courses", (c) => {
                 code: subject.getString("code"),
                 name_en: subject.getString("name_en"),
                 name_ar: subject.getString("name_ar"),
-                attendance_percentage: total > 0 ? Math.round((attended / total) * 100) : 100,
+                attendance_percentage: total > 0 ? Number((attended * 100 / total).toFixed(2)) : 0,
                 lectures_attended: attended,
                 total_lectures: total,
                 level: subject.getInt("level")
@@ -1477,7 +1479,7 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
         return c.json(404, { status: "error", code: "STUDENT_NOT_FOUND", message: "Student not found" });
     }
 
-    let enrolledSubjectIds = Array.from(new Set(domain.list(student.get("enrolled_subjects")).concat(domain.list(student.get("registered_courses")))));
+    let enrolledSubjectIds = Array.from(domain.enrollments(student));
 
     const attendanceRows = $app.findRecordsByFilter(
         "attendance_records",
@@ -1551,13 +1553,19 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
     }
 
     const monthlyBucket = {};
+    const calendarMap = {};
+    const priority = { excused: 1, present: 2, late: 3, absent: 4 };
     for (const row of attendanceRows) {
-        const key = String(row.getString("check_in_time") || "").slice(0, 7);
-        if (!key) continue;
-        const status = String(row.getString("status") || "").toLowerCase();
-        if (!["present", "late", "absent"].includes(status)) continue;
+        const date = domain.localDateLabel(row.getString("check_in_time"));
+        const status = row.getString("status").toLowerCase();
+        if (!date || !priority[status]) continue;
+        if (!calendarMap[date] || priority[status] > priority[calendarMap[date]]) {
+            calendarMap[date] = status;
+        }
+        if (status === "excused") continue;
+        const key = date.slice(0, 7);
         if (!monthlyBucket[key]) monthlyBucket[key] = { attended: 0, total: 0 };
-        if (status === "present" || status === "late") monthlyBucket[key].attended += 1;
+        if (status !== "absent") monthlyBucket[key].attended += 1;
         monthlyBucket[key].total += 1;
     }
 
@@ -1569,31 +1577,8 @@ routerAdd("GET", "/api/custom/student/dashboard-stats", (c) => {
         };
     });
 
-    const calendarMap = {};
-    for (const row of attendanceRows) {
-        const dateKey = String(row.getString("check_in_time") || "").slice(0, 10);
-        if (!dateKey) continue;
-        const status = String(row.getString("status") || "").toLowerCase();
-        if (!calendarMap[dateKey]) {
-            calendarMap[dateKey] = status;
-        } else if (status === "absent") {
-            calendarMap[dateKey] = "absent";
-        } else if (status === "late" && calendarMap[dateKey] === "present") {
-            calendarMap[dateKey] = "late";
-        }
-    }
-
-    const calendarData = [];
-    const base = new Date();
-    for (let i = 59; i >= 0; i--) {
-        const d = new Date(base);
-        d.setDate(base.getDate() - i);
-        const dateKey = d.toISOString().slice(0, 10);
-        calendarData.push({
-            date: dateKey,
-            status: calendarMap[dateKey] || "no_session"
-        });
-    }
+    // The portal supplies empty cells for dates without attendance.
+    const calendarData = Object.keys(calendarMap).sort().map((date) => ({ date, status: calendarMap[date] }));
 
     let warningLevel = "critical";
     if (!totalRecords || overallPct >= 75) warningLevel = "ok";

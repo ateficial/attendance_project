@@ -28,7 +28,9 @@ Set ATTENDANCE_PUBLIC_ORIGIN to the gateway's exact HTTPS origin on the backend.
 
 ## Demo data and the attendance terminal
 
-Run seed.js only against a disposable demo database with PB_ADMIN_EMAIL and PB_ADMIN_PASSWORD. It clears the demo collections first. Provision demo login accounts individually. The seed carries draft timetable rows and historical attendance. Review and publish the timetable in the admin portal before opening room sessions. Review inactive or unrecognized cards and assign approved test cards at the student profile.
+For a complete disposable demo with four logins and a current-term timetable, use [the demo launcher](../README.md#try-the-handoff-demo-on-windows).
+
+For manual seeding, run `node seed.js` in this directory against an empty disposable database with PB_URL, PB_ADMIN_EMAIL and PB_ADMIN_PASSWORD. The script checks the target collections before writing. The optional `--replace-demo` flag deletes the existing demo collections' records first. Never use it on a live database. Manual seeding loads historical attendance and legacy schedules from 2025–2026. Provision portal accounts and create a valid timetable for the current term separately. Review cards at the student profile before use.
 
 Before upgrading, back up PocketBase and close or reconcile any old active session. The migration preserves schedule and attendance IDs, normalizes weekday, semester and card formats, and stops on duplicate canonical card UIDs. Existing unversioned timetable rows are available for review in the timetable editor. Save and publish each active level and term to authorize terminal starts.
 
@@ -59,7 +61,7 @@ Run the disposable fixture from the repository root. The runner binds PocketBase
 Use -Suite phase2 or -Suite phase3 to run one suite. Use -NodePath if Node is outside PATH. The release workflow uses Node.js 24. Run the release rehearsal against the installed binary with Python from the repository root. Add --backup when age and age-keygen are installed.
 
 ```powershell
-python ops/verify_local.py --pocketbase backend/pocketbase/.runtime/pocketbase.exe --backup
+python ops/verify_local.py --pocketbase backend/pocketbase/.runtime/pocketbase.exe
 ```
 
 [Hardware guide](../hardware/README.md) · [Deployment and recovery runbook](../docs/deployment-and-handover.md)

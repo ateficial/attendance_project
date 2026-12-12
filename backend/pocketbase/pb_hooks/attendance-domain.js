@@ -156,6 +156,10 @@ function list(value) {
     return Array.isArray(value) ? value.filter((item) => typeof item === "string" && item) : [];
 }
 
+function enrollments(student) {
+    return new Set(list(student.get("registered_courses")).concat(list(student.get("enrolled_subjects"))));
+}
+
 function json(record, field, fallback) {
     const value = record.getString(field);
     if (!value) return fallback;
@@ -178,5 +182,5 @@ function percentage(attended, required) {
 module.exports = {
     AttendanceError, fail, transaction, hour, day, weekdays, slots, marks, timestamp, cairoDate, localMidnight,
     termAt, semester, minutes, localDateLabel, closedSessions, occurrence, chooseWindow, uid, pin, validId,
-    attendanceStatus, list, json, count, percentage,
+    attendanceStatus, list, enrollments, json, count, percentage,
 };

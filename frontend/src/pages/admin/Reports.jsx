@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { adminCollection } from "../../lib/adminCollection";
 import {
@@ -66,6 +66,7 @@ export default function AdminReports() {
     threshold: searchParams.get("warning_threshold") || "75",
   });
 
+  const warningsRequest = useRef(0);
   const [warningsRows, setWarningsRows] = useState([]);
   const [warningsLoading, setWarningsLoading] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -250,6 +251,8 @@ export default function AdminReports() {
   }, [sessionRows, sessionFilters, sessionDateError]);
 
   async function loadWarnings() {
+    const request = ++warningsRequest.current;
+    setWarningsRows([]);
     setWarningsLoading(true);
     setError("");
 
@@ -269,6 +272,7 @@ export default function AdminReports() {
 
       const reports = await Promise.all(subjectIds.map((subjectId) => getSubjectAttendanceExportData(subjectId)));
 
+      if (request !== warningsRequest.current) return;
       const byStudentSubject = {};
       for (const report of reports) {
         const subject = report.subject || {};
@@ -332,10 +336,11 @@ export default function AdminReports() {
 
       setWarningsRows(rows);
     } catch (loadError) {
+      if (request !== warningsRequest.current) return;
       console.error(loadError);
       setError(loadError.message || "Failed to load warnings report.");
     } finally {
-      setWarningsLoading(false);
+      if (request === warningsRequest.current) setWarningsLoading(false);
     }
   }
 
@@ -592,7 +597,7 @@ export default function AdminReports() {
             <button
               type="button"
               onClick={() => exportSessionReport("excel")}
-              disabled={exporting || filteredSessionRows.length === 0}
+              disabled={exporting || Boolean(sessionDateError) || filteredSessionRows.length === 0}
               aria-label="Export session reports as Excel"
               className="px-3 py-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-3)] disabled:opacity-50"
             >
@@ -601,7 +606,7 @@ export default function AdminReports() {
             <button
               type="button"
               onClick={() => exportSessionReport("pdf")}
-              disabled={exporting || filteredSessionRows.length === 0}
+              disabled={exporting || Boolean(sessionDateError) || filteredSessionRows.length === 0}
               aria-label="Export session reports as PDF"
               className="px-3 py-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-3)] disabled:opacity-50"
             >
@@ -736,7 +741,7 @@ export default function AdminReports() {
             <button
               type="button"
               onClick={() => exportWarnings("excel")}
-              disabled={warningsRows.length === 0}
+              disabled={warningsLoading || warningsRows.length === 0}
               aria-label="Export warning reports as Excel"
               className="px-3 py-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-3)] disabled:opacity-50"
             >
@@ -745,7 +750,7 @@ export default function AdminReports() {
             <button
               type="button"
               onClick={() => exportWarnings("pdf")}
-              disabled={warningsRows.length === 0}
+              disabled={warningsLoading || warningsRows.length === 0}
               aria-label="Export warning reports as PDF"
               className="px-3 py-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-3)] disabled:opacity-50"
             >

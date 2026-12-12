@@ -69,15 +69,33 @@ def setup_browser_fixture(origin, native, path, csv):
         "code": "GW01", "subject_code": "GW01", "name_en": "Gateway fixture", "name_ar": "Gateway fixture",
         "department": "Test", "level": 1,
     })
-    create("professors", {
+    professor = create("professors", {
         "name_en": "Gateway professor", "name_ar": "Gateway professor", "national_id": "90000000000359",
         "email": "gateway-prof@example.invalid", "department": "Test",
     })
     create("rooms", {"room_code": "GX-1", "building": "Gateway", "capacity": 25})
-    create("groups", {"group_name": "Gateway Group", "subject_id": subject["id"], "section_number": 1})
+    group = create("groups", {"group_name": "Gateway Group", "subject_id": subject["id"], "section_number": 1})
+    student = create("students", {
+        "name_en": "Gateway student", "name_ar": "Gateway student", "national_id": "90000000000360",
+        "email": "gateway-student@example.invalid", "faculty": "Test", "major": "Test", "level": "1",
+        "enrolled_subjects": [subject["id"]], "group_id": group["id"], "enrollment_status": "Active",
+    })
+    ta = create("teaching_assistants", {
+        "email": "gateway-ta@example.invalid", "name": "Gateway TA", "status": "active",
+        "assigned_subjects": [subject["id"]],
+    })
+    account["roles"] = {}
+    for role, profile in (("professor", professor), ("student", student), ("ta", ta)):
+        password = secrets.token_urlsafe(24)
+        create("portal_accounts", {
+            "role": role, "email": profile["email"], "password": password, "passwordConfirm": password,
+            f"{role}_profile": profile["id"],
+        })
+        account["roles"][role] = {"identity": profile["email"], "password": password}
     path.write_text(json.dumps(account), encoding="utf-8")
     csv.write_text("day_of_week,lecture_slot,subject_code,session_type,professor_email,ta_email,room_name,group_name,section_number\n"
-                   "sunday,1,GW01,lecture,gateway-prof@example.invalid,,GX-1,Gateway Group,\n", encoding="utf-8")
+                   "saturday,1,GW01,lecture,gateway-prof@example.invalid,gateway-ta@example.invalid,GX-1,Gateway Group,\n",
+                   encoding="utf-8")
 
 
 def verify(args, root):
@@ -89,7 +107,8 @@ def verify(args, root):
     env = dict(os.environ, ATTENDANCE_METRICS_TOKEN=metrics_key, ATTENDANCE_PRIVATE_LOGS="1")
     env.pop("ATTENDANCE_PUBLIC_ORIGIN", None)
     flags = ["--dev=false", "--hooksDir=pb_hooks", "--migrationsDir=pb_migrations"]
-    native = {"identity": "release-operator@example.invalid", "password": secrets.token_urlsafe(24)}
+    # A leading "-" in a random positional password is parsed as a CLI flag.
+    native = {"identity": "release-operator@example.invalid", "password": "test-" + secrets.token_urlsafe(24)}
     credentials = root / "credentials.json"
     credentials.write_text(json.dumps(native), encoding="utf-8")
     state = root / "state.json"
@@ -108,6 +127,7 @@ def verify(args, root):
                 stop(process)
 
     with server(db):
+        run([args.node, ROOT / "frontend/tests/studentAttendance.test.mjs"], env=env)
         run([args.node, TESTS / "attendance-calendar.test.cjs"], env=env)
         run([args.node, TESTS / "phase2-smoke.mjs", origin, credentials, state], env=env)
     with server(db):
@@ -169,9 +189,15 @@ def browser_run(args, root, origin, listen, native, env):
             template = template.replace(old, new)
         config = root / "nginx.conf"
         mime_types = binary.parent / "conf/mime.types"
-        config.write_text(f'daemon off; events {{}} http {{ include "{mime_types.as_posix()}";\n{template}\n}}\n',
+        # A standalone nginx executable may have no adjacent installation tree.
+        types = (f'include "{mime_types.as_posix()}";' if mime_types.is_file() else
+                 "types { text/html html; text/css css; application/javascript js mjs; "
+                 "image/svg+xml svg; font/woff2 woff2; font/ttf ttf; application/json json; }")
+        config.write_text(f'daemon off; events {{}} http {{ {types}\n{template}\n}}\n',
                           encoding="utf-8")
-        gateway_command = [binary, "-p", root.as_posix() + "/", "-c", config]
+        gateway_command = [binary, "-p", root.as_posix() + "/", "-c", config.as_posix()]
+        # Check the generated config before launching so syntax and path errors are visible.
+        run([*gateway_command, "-t"])
         access_log = root / "gateway-access.log"
     else:
         portal = "http://127.0.0.1"
@@ -194,7 +220,7 @@ def browser_run(args, root, origin, listen, native, env):
             if browser:
                 stop(browser)
             if args.nginx and gateway.poll() is None:
-                subprocess.run([binary, "-p", root.as_posix() + "/", "-c", config, "-s", "stop"],
+                subprocess.run([*gateway_command, "-s", "stop"],
                                capture_output=True, timeout=10, check=False)
             elif args.portal_image:
                 subprocess.run(["docker", "stop", "-t", "2", name], capture_output=True, timeout=10, check=False)

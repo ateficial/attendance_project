@@ -6,6 +6,7 @@ import {
   publishScheduleVersion,
   saveAdminSchedule,
 } from "../../lib/apiClient";
+import Modal from "../../components/ui/Modal";
 import Skeleton from "../../components/ui/Skeleton";
 import { useAuth } from "../../hooks/useAuth";
 
@@ -97,7 +98,7 @@ function subjectMatchesLevel(subject, level) {
 }
 
 function normalizeEntry(entry, fallbackFilters) {
-  const slot = String(entry.lecture_slot || "");
+  const slot = String(entry.lecture_slot || SLOT_OPTIONS.find((item) => item.start === entry.start_time)?.value || "");
   const slotInfo = SLOT_OPTIONS.find((item) => item.value === slot);
 
   return {
@@ -141,6 +142,11 @@ export default function AdminSchedule() {
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [savingDraft, setSavingDraft] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [scheduleReady, setScheduleReady] = useState(false);
+  const [metadataError, setMetadataError] = useState("");
+  const busy = savingDraft || publishing || importing;
+  const locked = busy || loading || loadingMeta || Boolean(metadataError) || !scheduleReady;
   const scheduleRequest = useRef(0);
   const [draftVersionId, setDraftVersionId] = useState("");
   const [publishedVersionId, setPublishedVersionId] = useState("");
@@ -263,7 +269,7 @@ export default function AdminSchedule() {
 
   async function loadLookups() {
     setLoadingMeta(true);
-    setError("");
+    setMetadataError("");
 
     try {
       const [subjectRes, roomRes, groupRes, professorRes, taRes] = await Promise.all([
@@ -280,7 +286,7 @@ export default function AdminSchedule() {
       setProfessors(professorRes);
       setTAs(taRes);
     } catch (loadError) {
-      setError("Failed to load schedule metadata.");
+      setMetadataError("Could not load timetable options. Refresh to try again.");
       console.error(loadError);
     } finally {
       setLoadingMeta(false);
@@ -290,13 +296,25 @@ export default function AdminSchedule() {
   async function loadSchedule() {
     const sequence = ++scheduleRequest.current;
     setLoading(true);
+    setScheduleReady(false);
+    setEntries([]);
+    setDirty(false);
+    setDraftVersionId("");
+    setPublishedVersionId("");
     setError("");
+    const [start, end] = filters.academic_year.split("-").map(Number);
+    if (!/^\d{4}-\d{4}$/.test(filters.academic_year) || start < 2023 || end !== start + 1) {
+      setError("Enter consecutive academic years, for example 2026-2027.");
+      setLoading(false);
+      return;
+    }
 
     try {
       const data = await getAdminSchedule(filters.level, filters.semester, filters.academic_year);
       if (sequence !== scheduleRequest.current) return;
       const next = (data.draft_entries ?? data.entries ?? []).map((item) => normalizeEntry(item, filters));
       setEntries(next);
+      setScheduleReady(true);
       setDirty(false);
       setDraftVersionId(data.draft_version_id || "");
       setPublishedVersionId(data.active_version_id || "");
@@ -357,7 +375,7 @@ export default function AdminSchedule() {
     for (const row of allEntries) {
       if (excludeId && row.id === excludeId) continue;
       if (row.day_of_week !== candidate.day_of_week) continue;
-      if (row.lecture_slot !== candidate.lecture_slot) continue;
+      if (row.end_time <= candidate.start_time || candidate.end_time <= row.start_time) continue;
 
       if (candidate.room_id && row.room_id === candidate.room_id) {
         issues.push("Room already booked for this day/slot.");
@@ -386,9 +404,13 @@ export default function AdminSchedule() {
       issues.push("Session type must be lecture or section.");
     }
     if (!form.professor_id && !form.ta_id) issues.push("Assign a professor or teaching assistant.");
-    if (!form.group_id) issues.push("Group is required.");
+    if (sessionType === "section" && !form.group_id && !form.section_number.trim()) {
+      issues.push("Assign a group or section number.");
+    }
+    if (!form.start_time || !form.end_time || form.start_time >= form.end_time) {
+      issues.push("The end time must be after the start time.");
+    }
     if (!DAY_OPTIONS.some((day) => day.value === form.day_of_week)) issues.push("Choose a valid weekday.");
-    if (!form.lecture_slot) issues.push("Slot is required.");
     if (!form.level) issues.push("Level is required.");
     if (!form.semester) issues.push("Semester is required.");
     if (!form.academic_year) issues.push("Academic year is required.");
@@ -533,7 +555,7 @@ export default function AdminSchedule() {
       if (!subject) rowIssues.push(`Unknown subject_code: ${row.subject_code || "(empty)"}`);
       if (!slotInfo) rowIssues.push(`Invalid lecture_slot: ${slot || "(empty)"}`);
       if (!room) rowIssues.push(`Unknown room_name: ${row.room_name || "(empty)"}`);
-      if (!group) rowIssues.push(`Unknown or ambiguous group_name for this subject: ${row.group_name || "(empty)"}`);
+      if (row.group_name && !group) rowIssues.push(`Unknown or ambiguous group_name for this subject: ${row.group_name || "(empty)"}`);
       if (row.professor_email && !professor) rowIssues.push(`Unknown professor_email: ${row.professor_email}`);
       if (row.ta_email && !ta) rowIssues.push(`Unknown ta_email: ${row.ta_email}`);
       if (!professor && !ta) rowIssues.push("Assign a professor or teaching assistant.");
@@ -596,13 +618,16 @@ export default function AdminSchedule() {
   async function handleCsvFilePicked(event) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || locked || !discardChanges()) return;
+    setImporting(true);
 
     try {
       await importFromCsv(file);
     } catch (importError) {
       setError(importError.message || "Failed to import CSV.");
       setMessage("");
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -696,12 +721,36 @@ export default function AdminSchedule() {
     }
   }
 
+  const gridSlots = entries.some((row) => !row.lecture_slot)
+    ? [...SLOT_OPTIONS, { value: "", label: "Other times" }]
+    : SLOT_OPTIONS;
+
   function getCellEntries(day, slot) {
     return entries.filter((row) => row.day_of_week === day && row.lecture_slot === slot);
   }
 
+  function discardChanges() {
+    return !dirty || window.confirm(i("timetableDiscard"));
+  }
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  function changeFilters(next) {
+    if (busy || !discardChanges()) return;
+    setMessage("");
+    setFilters(next);
+  }
+
   function resetTermFilters() {
-    setFilters({
+    changeFilters({
       level: "1",
       semester: currentSemester(),
       academic_year: currentAcademicYear(),
@@ -733,7 +782,7 @@ export default function AdminSchedule() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={loading || loadingMeta}
+            disabled={locked}
             aria-label={i("timetableImportCsv")}
             className="px-3 py-2 rounded border border-[var(--color-border)] bg-[var(--color-surface-2)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-3)]"
           >
@@ -742,7 +791,7 @@ export default function AdminSchedule() {
           <button
             type="button"
             onClick={handleSaveDraft}
-            disabled={savingDraft || loading}
+            disabled={locked}
             aria-label={i("timetableSaveDraft")}
             className="px-4 py-2 rounded bg-[var(--role-primary)] text-white text-xs font-mono uppercase tracking-wider hover:bg-[var(--role-primary-strong)] disabled:opacity-60"
           >
@@ -751,7 +800,7 @@ export default function AdminSchedule() {
           <button
             type="button"
             onClick={handlePublish}
-            disabled={loading || savingDraft || publishing || dirty || !draftVersionId}
+            disabled={locked || dirty || !draftVersionId}
             aria-label={i("timetablePublish")}
             className="px-4 py-2 rounded bg-[var(--color-danger)] text-white text-xs font-mono uppercase tracking-wider hover:opacity-90 disabled:opacity-50"
           >
@@ -764,12 +813,13 @@ export default function AdminSchedule() {
         ref={fileInputRef}
         type="file"
         accept=".csv,text/csv"
-        disabled={loading || loadingMeta}
+        disabled={locked}
         aria-label="Pick schedule CSV file"
         className="hidden"
         onChange={handleCsvFilePicked}
       />
 
+      {metadataError && <p role="alert">{metadataError}</p>}
       {(message || error) && (
         <div
           role={error ? "alert" : "status"}
@@ -783,12 +833,12 @@ export default function AdminSchedule() {
         </div>
       )}
 
-      <div className="grid md:grid-cols-3 xl:grid-cols-6 gap-3 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-4">
+      <fieldset disabled={busy} className="grid min-w-0 md:grid-cols-3 xl:grid-cols-6 gap-3 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-4">
         <label className="space-y-1">
           <span className="text-[11px] text-[var(--color-text-secondary)] font-mono uppercase tracking-widest">Level</span>
           <select
             value={filters.level}
-            onChange={(event) => setFilters((prev) => ({ ...prev, level: event.target.value }))}
+            onChange={(event) => changeFilters((prev) => ({ ...prev, level: event.target.value }))}
             aria-label="Filter schedule by level"
             className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] outline-none focus:border-[var(--role-primary)] text-sm"
           >
@@ -803,7 +853,7 @@ export default function AdminSchedule() {
           <span className="text-[11px] text-[var(--color-text-secondary)] font-mono uppercase tracking-widest">Semester</span>
           <select
             value={filters.semester}
-            onChange={(event) => setFilters((prev) => ({ ...prev, semester: event.target.value }))}
+            onChange={(event) => changeFilters((prev) => ({ ...prev, semester: event.target.value }))}
             aria-label="Filter schedule by semester"
             className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] outline-none focus:border-[var(--role-primary)] text-sm"
           >
@@ -819,7 +869,7 @@ export default function AdminSchedule() {
           <span className="text-[11px] text-[var(--color-text-secondary)] font-mono uppercase tracking-widest">Academic Year</span>
           <input
             value={filters.academic_year}
-            onChange={(event) => setFilters((prev) => ({ ...prev, academic_year: event.target.value }))}
+            onChange={(event) => changeFilters((prev) => ({ ...prev, academic_year: event.target.value }))}
             aria-label="Filter schedule by academic year"
             className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] outline-none focus:border-[var(--role-primary)] text-sm"
           />
@@ -840,21 +890,27 @@ export default function AdminSchedule() {
           <div className="text-xs text-[var(--color-text-secondary)]">
             <div className="font-mono uppercase tracking-widest">Draft Status</div>
             <div className="mt-1 text-[var(--color-text-primary)]">
-              {i(dirty ? "timetableUnsaved" : "timetableSaved")}
+              {scheduleReady ? i(dirty ? "timetableUnsaved" : "timetableSaved") : "—"}
               {draftVersionId ? ` | Version: ${draftVersionId.slice(0, 8)}...` : ""}
               {publishedVersionId ? " | Published" : ""}
             </div>
           </div>
           <button
             type="button"
-            onClick={() => loadSchedule()}
+            disabled={loading || loadingMeta}
+            onClick={() => {
+              if (!discardChanges()) return;
+              setMessage("");
+              if (metadataError) loadLookups();
+              loadSchedule();
+            }}
             aria-label="Refresh schedule grid"
             className="px-3 py-2 rounded border border-[var(--color-border)] text-xs font-mono uppercase tracking-wider hover:bg-[var(--color-surface-2)]"
           >
             Refresh
           </button>
         </div>
-      </div>
+      </fieldset>
 
       <div className="rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] overflow-hidden">
         <div className="px-5 py-4 border-b border-[var(--color-border)] text-xs font-mono uppercase tracking-widest text-[var(--color-text-secondary)] flex justify-between items-center">
@@ -867,7 +923,7 @@ export default function AdminSchedule() {
             <Skeleton className="h-5" count={4} />
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto" inert={locked}>
             <table className="w-full min-w-[1100px] text-left text-sm">
               <thead className="bg-[var(--color-surface-2)] text-[var(--color-text-secondary)] border-b border-[var(--color-border)]">
                 <tr>
@@ -880,7 +936,7 @@ export default function AdminSchedule() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--color-border)]">
-                {SLOT_OPTIONS.map((slot) => (
+                {gridSlots.map((slot) => (
                   <tr key={slot.value}>
                     <td className="px-4 py-3 align-top">
                       <div className="font-semibold text-[var(--color-text-primary)]">Slot {slot.value}</div>
@@ -909,14 +965,13 @@ export default function AdminSchedule() {
                               return (
                                 <div
                                   key={row.id}
-                                  className="rounded border border-[var(--color-border)] bg-[var(--color-surface-1)] p-2 cursor-pointer hover:border-[var(--role-primary)]"
-                                  onClick={() => openEditModal(row)}
+                                  className="rounded border border-[var(--color-border)] bg-[var(--color-surface-1)] p-2"
                                 >
                                   <div className="font-semibold text-[12px] text-[var(--color-text-primary)] truncate">
                                     {subject?.code || subject?.subject_code || "Unknown Subject"}
                                   </div>
                                   <div className="text-[11px] text-[var(--color-text-secondary)] truncate">
-                                    {room?.room_code || "-"} | {group?.group_name || "-"}
+                                    {row.start_time}–{row.end_time} · {room?.room_code || "-"} | {group?.group_name || "-"}
                                   </div>
                                   <div className="text-[11px] text-[var(--color-text-secondary)] truncate">
                                     {isSection
@@ -924,7 +979,8 @@ export default function AdminSchedule() {
                                       : (professor?.name_en || professor?.name_ar || "No Professor")}
                                   </div>
 
-                                  <div className="mt-2 flex justify-end">
+                                  <div className="mt-2 flex justify-end gap-2">
+                                    <button type="button" className="text-xs underline" onClick={() => openEditModal(row)}>Edit</button>
                                     <button
                                       type="button"
                                       onClick={(event) => {
@@ -962,18 +1018,8 @@ export default function AdminSchedule() {
       </div>
 
       {modal.open && modal.form && (
-        <div className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="max-w-4xl mx-auto mt-10 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] shadow-2xl">
-            <div className="px-5 py-4 border-b border-[var(--color-border)] flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[var(--color-text-primary)]">
-                {modal.mode === "create" ? "Add Schedule Slot" : "Edit Schedule Slot"}
-              </h3>
-              <button onClick={closeModal} className="text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]">
-                Close
-              </button>
-            </div>
-
-            <div className="p-5 grid md:grid-cols-2 gap-4">
+        <Modal open onClose={closeModal} size="xl" title={modal.mode === "create" ? "Add Schedule Slot" : "Edit Schedule Slot"}>
+            <div className="py-3 grid md:grid-cols-2 gap-4">
               <label className="space-y-1">
                 <span className="text-xs text-[var(--color-text-secondary)]">Subject</span>
                 <select
@@ -1147,6 +1193,7 @@ export default function AdminSchedule() {
                   aria-label="Select lecture slot"
                   className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] text-sm"
                 >
+                  <option value="">Custom time</option>
                   {SLOT_OPTIONS.map((slot) => (
                     <option key={slot.value} value={slot.value}>
                       {`Slot ${slot.value} (${slot.label})`}
@@ -1158,6 +1205,7 @@ export default function AdminSchedule() {
               <label className="space-y-1">
                 <span className="text-xs text-[var(--color-text-secondary)]">Start Time</span>
                 <input
+                  type="time"
                   value={modal.form.start_time}
                   onChange={(event) =>
                     setModal((prev) => ({
@@ -1173,6 +1221,7 @@ export default function AdminSchedule() {
               <label className="space-y-1">
                 <span className="text-xs text-[var(--color-text-secondary)]">End Time</span>
                 <input
+                  type="time"
                   value={modal.form.end_time}
                   onChange={(event) =>
                     setModal((prev) => ({
@@ -1200,60 +1249,13 @@ export default function AdminSchedule() {
                 />
               </label>
 
-              <label className="space-y-1">
-                <span className="text-xs text-[var(--color-text-secondary)]">Level</span>
-                <input
-                  value={modal.form.level}
-                  onChange={(event) =>
-                    setModal((prev) => ({
-                      ...prev,
-                      form: { ...prev.form, level: event.target.value },
-                    }))
-                  }
-                  aria-label="Set level"
-                  className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] text-sm"
-                />
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs text-[var(--color-text-secondary)]">Semester</span>
-                <select
-                  value={modal.form.semester}
-                  onChange={(event) =>
-                    setModal((prev) => ({
-                      ...prev,
-                      form: { ...prev.form, semester: event.target.value },
-                    }))
-                  }
-                  aria-label="Set semester"
-                  className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] text-sm"
-                >
-                  {SEMESTER_OPTIONS.map((item) => (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="space-y-1">
-                <span className="text-xs text-[var(--color-text-secondary)]">Academic Year</span>
-                <input
-                  value={modal.form.academic_year}
-                  onChange={(event) =>
-                    setModal((prev) => ({
-                      ...prev,
-                      form: { ...prev.form, academic_year: event.target.value },
-                    }))
-                  }
-                  aria-label="Set academic year"
-                  className="w-full px-3 py-2 rounded bg-[var(--color-surface-2)] border border-[var(--color-border)] text-sm"
-                />
-              </label>
+              <p className="text-sm self-center">
+                Level {filters.level} · {filters.semester} semester · {filters.academic_year}
+              </p>
             </div>
 
             {modal.errors.length > 0 && (
-              <div className="px-5 pb-2 text-sm text-rose-700">
+              <div role="alert" className="px-5 pb-2 text-sm text-rose-700">
                 {modal.errors.map((issue) => (
                   <div key={issue}>- {issue}</div>
                 ))}
@@ -1280,8 +1282,7 @@ export default function AdminSchedule() {
                 Save Slot
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

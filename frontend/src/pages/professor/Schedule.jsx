@@ -5,7 +5,7 @@ import Card, { CardBody, CardHeader } from '../../components/ui/Card';
 import Skeleton from '../../components/ui/Skeleton';
 import ErrorBanner from '../../components/ui/ErrorBanner';
 
-const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday'];
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 const SLOT_MAP = {
   '1': '09:00-10:00',
   '2': '10:00-11:00',
@@ -15,6 +15,7 @@ const SLOT_MAP = {
   '6': '14:00-15:00',
   '7': '15:00-16:00',
   '8': '16:00-16:30',
+  custom: 'Other times',
 };
 
 function cellCardClasses(type) {
@@ -52,6 +53,9 @@ export default function Schedule() {
     };
   }, []);
 
+  const slots = useMemo(() => Object.keys(SLOT_MAP).filter((key) =>
+    key !== 'custom' || rows.some((row) => !row.slot)), [rows]);
+
   const grid = useMemo(() => {
     const output = {};
     for (const day of DAYS) {
@@ -63,7 +67,7 @@ export default function Schedule() {
 
     for (const row of rows) {
       const day = String(row.day || '').toLowerCase();
-      const slot = String(row.slot || '');
+      const slot = row.slot || 'custom';
       if (!output[day] || !output[day][slot]) continue;
       output[day][slot].push(row);
     }
@@ -103,10 +107,10 @@ export default function Schedule() {
           <thead className="bg-[var(--color-surface-2)] text-[var(--color-text-secondary)]">
             <tr>
               <th className="w-28 border-b border-r border-[var(--color-border)] px-3 py-3 font-medium">Day</th>
-              {Object.entries(SLOT_MAP).map(([slot, label]) => (
+              {slots.map((slot) => (
                 <th key={slot} className="border-b border-r border-[var(--color-border)] px-2 py-3 font-medium">
-                  <div className="text-xs">Slot {slot}</div>
-                  <div className="text-[11px] text-[var(--color-text-muted)]">{label}</div>
+                  <div className="text-xs">{slot === 'custom' ? 'Other' : 'Slot ' + slot}</div>
+                  <div className="text-[11px] text-[var(--color-text-muted)]">{SLOT_MAP[slot]}</div>
                 </th>
               ))}
             </tr>
@@ -117,7 +121,7 @@ export default function Schedule() {
                 <th className="border-b border-r border-[var(--color-border)] px-3 py-3 text-xs font-semibold uppercase tracking-wider text-[var(--color-text-secondary)]">
                   {day}
                 </th>
-                {Object.keys(SLOT_MAP).map((slot) => {
+                {slots.map((slot) => {
                   const entries = grid[day]?.[slot] || [];
                   return (
                     <td key={`${day}-${slot}`} className="h-28 border-b border-r border-[var(--color-border)] p-2 align-top">
@@ -127,6 +131,7 @@ export default function Schedule() {
                             <article key={item.id} className={`rounded-xl border px-2 py-2 text-xs ${cellCardClasses(item.session_type)}`}>
                               <p className="font-semibold">{item.subject_name || 'Untitled'}</p>
                               <p>{item.subject_code || ''}</p>
+                              <p>{item.start_time}–{item.end_time}</p>
                               <p>{item.room || 'Room N/A'}</p>
                               <p>{item.group || '-'}</p>
                               <Badge variant={item.session_type === 'section' ? 'ok' : 'info'} className="mt-1" showDot={false}>
@@ -150,7 +155,7 @@ export default function Schedule() {
       </Card>
 
       <Card variant="elevated" className="space-y-4 p-4 lg:hidden">
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+        <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
           {DAYS.map((day) => (
             <button
               key={day}
@@ -169,12 +174,12 @@ export default function Schedule() {
         </div>
 
         <div className="space-y-2 rounded-[var(--radius-lg)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-3">
-          {Object.keys(SLOT_MAP).map((slot) => {
+          {slots.map((slot) => {
             const entries = grid[activeDay]?.[slot] || [];
             return (
               <div key={`${activeDay}-${slot}`} className="rounded-[var(--radius-md)] border border-[var(--color-border)] p-3">
                 <div className="mb-2 flex items-center justify-between">
-                  <p className="text-sm font-semibold text-[var(--color-text-primary)]">Slot {slot}</p>
+                  <p className="text-sm font-semibold text-[var(--color-text-primary)]">{slot === 'custom' ? 'Other' : 'Slot ' + slot}</p>
                   <p className="text-xs text-[var(--color-text-secondary)]">{SLOT_MAP[slot]}</p>
                 </div>
 
@@ -184,6 +189,7 @@ export default function Schedule() {
                       <article key={item.id} className={`rounded-lg border p-2 text-xs ${cellCardClasses(item.session_type)}`}>
                         <p className="font-semibold">{item.subject_name}</p>
                         <p>{item.subject_code}</p>
+                        <p>{item.start_time}–{item.end_time}</p>
                         <p>{item.room}</p>
                         <Badge variant={item.session_type === 'section' ? 'ok' : 'info'} className="mt-1" showDot={false}>
                           {item.session_type || 'lecture'}

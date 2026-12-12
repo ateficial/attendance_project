@@ -40,7 +40,7 @@ export default function Login() {
   const [isLoading, setIsLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  const { login, lang, toggleLang, i, user, loading } = useAuth();
+  const { login, i, user, loading } = useAuth();
   const navigate = useNavigate();
   const { state } = useLocation();
   const routeFor = (role) => {
@@ -118,7 +118,7 @@ export default function Login() {
           </div>
         </div>
         <div className="campus-auth-options">
-          <label><input type="checkbox" checked={rememberSession} onChange={(event) => setRememberSession(event.target.checked)} /> {i('rememberMe')}</label>
+          <label><input id="remember-session" type="checkbox" checked={rememberSession} onChange={(event) => setRememberSession(event.target.checked)} /> {i('rememberMe')}</label>
           <Link className="campus-text-link" to="/forgot-password">{i('forgotPassword')}</Link>
         </div>
         {error && <p className="campus-feedback" role="alert">{error}</p>}

@@ -2,6 +2,31 @@
 
 Smart Attendance manages class schedules and attendance for administrators, instructors, teaching assistants, and students. The React portal handles schedules, corrections, and reports. PocketBase validates room credentials and applies the same roster rules to RFID and camera check-ins.
 
+## Try the handoff demo on Windows
+
+Install Node.js 24 and Python 3.11 or newer. From the repository root in PowerShell, prepare the runtime and portal once.
+
+```powershell
+python ops/install_runtime.py
+npm.cmd --prefix frontend ci
+npm.cmd --prefix frontend run build
+```
+
+Launch a fresh demo whenever you need one.
+
+```powershell
+python ops/demo.py
+```
+
+Open the printed address in a private browser window. The terminal prints new sign-ins for all four roles. Sign out between roles. The demo uses temporary loopback ports and a new database. Ctrl+C closes both processes and removes the demo data. Rebuild the frontend after changing its source.
+
+1. As admin, open Schedule for Level 1 in the current term. Check the Sunday lecture at 09:00 and section at 10:00. Save a draft and publish it.
+2. As professor, check Schedule and open a historical session in Attendance. As teaching assistant, check the assigned subject and section. No physical device is needed to browse these pages.
+3. As student, open History, filter a course and compare its required sessions with Courses. Late marks count toward attendance. Excused sessions remain visible and do not lower attendance.
+4. As admin, download the session report in Excel and PDF. Historical sample records and the current timetable cover different terms.
+
+Use the [deployment and recovery guide](docs/deployment-and-handover.md) for staging and production. The demo does not provision real devices or send email.
+
 ## Run locally on Windows
 
 Install Node.js 24 and Python 3.11 or newer. From the repository root, start PocketBase in one PowerShell window.
@@ -35,9 +60,11 @@ Open the [local portal](http://127.0.0.1:3000). Keep both PowerShell windows ope
 
 ## Verify the app
 
-Run the backend smoke suite from the repository root after installing PocketBase. The suite creates its own disposable database.
+Run the local checks from the repository root after preparing the runtime and portal. These commands create disposable databases and leave the persistent database alone.
 
 ```powershell
-.\backend\pocketbase\tests\run-local.ps1
-npm.cmd --prefix frontend run build
+python ops/demo.py --check
+python ops/verify_local.py --pocketbase backend/pocketbase/.runtime/pocketbase.exe
 ```
+
+The [release workflow](.github/workflows/release-checks.yml) also runs browser checks against the gateway, restores an encrypted backup, builds the deployment images and compiles the ESP32 firmware. Verify live SMTP delivery, the target deployment, and actual room devices before relying on them for attendance.

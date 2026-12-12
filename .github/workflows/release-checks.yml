@@ -58,6 +58,7 @@ jobs:
         env:
           ATTENDANCE_RELEASE: ${{ github.sha }}
         run: |
+          python3 ops/demo.py --pocketbase "$RUNNER_TEMP/pocketbase" --check
           python3 ops/verify_local.py --pocketbase "$RUNNER_TEMP/pocketbase" --backup --portal-image "attendance-gateway:$GITHUB_SHA" --browser "$(command -v google-chrome)"
       - name: Scan and export tested images by revision
         run: |

@@ -364,19 +364,19 @@ function toExportRows(rows, columns) {
 }
 
 function exportDateStamp() {
-  return new Date().toISOString().slice(0, 10);
+  return new Date().toLocaleDateString("sv-SE", { timeZone: "Africa/Cairo" });
 }
 
 export async function exportToExcel(data, columns, filename = "attendance-export") {
-  const XLSX = await import("xlsx");
+  const { utils, writeFileXLSX } = await import("xlsx");
   const normalizedColumns = normalizeColumns(columns, data);
   const exportRows = toExportRows(data, normalizedColumns);
 
-  const worksheet = XLSX.utils.json_to_sheet(exportRows, { skipHeader: false });
+  const worksheet = utils.json_to_sheet(exportRows, { skipHeader: false });
   const labels = normalizedColumns.map((column) => column.label);
 
   for (let index = 0; index < labels.length; index += 1) {
-    const address = XLSX.utils.encode_cell({ r: 0, c: index });
+    const address = utils.encode_cell({ r: 0, c: index });
     if (!worksheet[address]) continue;
     worksheet[address].s = {
       font: { bold: true },
@@ -393,9 +393,9 @@ export async function exportToExcel(data, columns, filename = "attendance-export
     return { wch: Math.min(40, Math.max(12, maxCellLength + 2)) };
   });
 
-  const workbook = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(workbook, worksheet, "Report");
-  XLSX.writeFile(workbook, `${filename}-${exportDateStamp()}.xlsx`);
+  const workbook = utils.book_new();
+  utils.book_append_sheet(workbook, worksheet, "Report");
+  writeFileXLSX(workbook, `${filename}-${exportDateStamp()}.xlsx`);
 }
 
 let reportFont;

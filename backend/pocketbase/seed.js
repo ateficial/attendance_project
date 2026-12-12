@@ -90,16 +90,6 @@ async function createRecord(token, collection, record) {
         recordCopy.level = String(recordCopy.level);
     }
     
-    // Check if it already exists, if so delete
-    const deleteRes = await fetch(`${PB_URL}/api/collections/${collection}/records/${record.id}`, {
-        method: "DELETE",
-        headers: { "Authorization": `Bearer ${token}` }
-    });
-
-    if (!deleteRes.ok && deleteRes.status !== 404) {
-        console.warn(`  ⚠️ Could not delete existing ${collection} (${record.id}): ${await deleteRes.text()}`);
-    }
-    
     const res = await fetch(`${PB_URL}/api/collections/${collection}/records`, {
         method: "POST",
         headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
@@ -184,11 +174,18 @@ async function seed() {
 
     let failures = 0;
 
-    console.log("--- PREP: WIPE EXISTING DATA ---");
+    const replace = process.argv.includes("--replace-demo");
     for (const collection of WIPE_ORDER) {
-        console.log(`🧹 Clearing ${collection}...`);
-        const ok = await wipeCollection(token, collection);
-        if (!ok) failures++;
+        if (replace) {
+            if (!await wipeCollection(token, collection)) throw new Error("Stopped while clearing " + collection);
+            continue;
+        }
+        const res = await fetch(PB_URL + "/api/collections/" + collection + "/records?perPage=1", {
+            headers: { Authorization: "Bearer " + token },
+        });
+        if (!res.ok || (await res.json()).items.length) {
+            throw new Error("Use an empty demo database. Found existing or unreadable collection: " + collection);
+        }
     }
 
     console.log("\n--- PASS 1: CREATE RECORDS ---");

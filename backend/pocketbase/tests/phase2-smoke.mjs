@@ -146,6 +146,11 @@ expect(await publish(firstDraft), 200, "Publish timetable");
 expect(await publish(stale), 409, "Reject stale publication");
 const nextLevelSubject = await create("subjects", { name_en: "Fixture Level Two", name_ar: "Fixture", department: "Test",
     code: "P202", subject_code: "P202", level: 2 });
+expect(await request("PATCH", db("students") + "/" + first.id,
+    { enrolled_subjects: [subject.id, nextLevelSubject.id] }), 200, "Add overlapping enrollments");
+const courses = expect(await request("GET", "/api/custom/student/courses", undefined, studentAuth.token), 200,
+    "List courses before attendance").data.courses;
+assert.deepEqual(courses.map((course) => course.id).sort(), [subject.id, nextLevelSubject.id].sort());
 const nextLevelGroup = await create("groups", { subject_id: nextLevelSubject.id, group_name: "Level Two", section_number: 1 });
 const otherLevel = { ...scope, level: "2" };
 const crossLevel = expect(await request("POST", "/api/custom/admin/schedule/save", {
@@ -218,6 +223,21 @@ const dashboard = expect(await request("GET", "/api/custom/professor/dashboard-s
 assert.equal(dashboard.data.avg_attendance_rate, 50);
 const mine = expect(await request("GET", reportUrl, undefined, studentAuth.token), 200, "Student's own report");
 assert.deepEqual(mine.records.map((row) => row.student_id), [first.id]);
+const studentStats = expect(await request("GET", "/api/custom/student/dashboard-stats", undefined,
+    studentAuth.token), 200, "Read student dashboard").data;
+assert.equal(studentStats.enrolled_subjects_count, 2);
+assert.deepEqual(studentStats.calendar_data, [{ date: localDate, status: "present" }]);
+assert.equal(studentStats.overall_attendance_pct, 100);
+const studentRecords = expect(await request("GET", "/api/custom/student/history", undefined,
+    studentAuth.token), 200, "Read student history").data.records;
+assert.equal(studentRecords[0].subject.id, subject.id);
+expect(await request("PATCH", db("students") + "/" + third.id,
+    { registered_courses: [nextLevelSubject.id], enrolled_subjects: [subject.id] }), 200, "Split enrollment fields");
+const warnings = expect(await request("GET", "/api/custom/student-warnings?student_id=" + third.id),
+    200, "Read warnings for enrolled subject");
+assert.equal(warnings.warnings_count, 1);
+assert.equal(warnings.warnings[0].subject_code, subject.code);
+console.log("PASS student course enrollment, calendar, attendance history and warnings");
 const exported = expect(await request("GET", "/api/custom/attendance/export?session_id=" + session, undefined, professorAuth.token), 200, "Read export rows");
 assert.deepEqual(exported.data.records.map((row) => row.status).sort(), ["Absent", "Excused", "Present"]);
 const subjectRows = expect(await request("GET", subjectExport), 200, "Read Cairo-day subject export").data.sessions;

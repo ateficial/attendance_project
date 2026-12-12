@@ -1,3 +1,4 @@
+import { setupChartDefaults } from '../../lib/chartDefaults';
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -23,6 +24,8 @@ import ProgressBar from '../../components/ui/ProgressBar';
 import ErrorBanner from '../../components/ui/ErrorBanner';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, ArcElement, Tooltip, Legend, Filler);
+
+setupChartDefaults();
 
 export default function Overview() {
   const navigate = useNavigate();

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { historySummary } from '../../lib/studentAttendance';
 import toast from 'react-hot-toast';
 import { useAuth } from '../../hooks/useAuth';
 import { exportToExcel, exportToPDF, getStudentCourses, getStudentHistory } from '../../lib/apiClient';
@@ -100,16 +101,7 @@ export default function History() {
     return Array.from(map.entries());
   }, [filteredRows, locale]);
 
-  const summary = useMemo(() => {
-    const total = filteredRows.length;
-    let attended = 0;
-    for (const row of filteredRows) {
-      const state = String(row.status || '').toLowerCase();
-      if (state === 'present' || state === 'late') attended += 1;
-    }
-    const pct = total > 0 ? (attended / total) * 100 : 0;
-    return { total, attended, pct };
-  }, [filteredRows]);
+  const summary = useMemo(() => historySummary(filteredRows), [filteredRows]);
 
   function exportFilteredPdf() {
     if (dateRangeError) return;
@@ -234,6 +226,7 @@ export default function History() {
                   { value: 'present', label: i('present') },
                   { value: 'late', label: i('late') },
                   { value: 'absent', label: i('absent') },
+                  { value: 'excused', label: i('excused') },
                 ]}
               />
             </div>
@@ -349,7 +342,7 @@ export default function History() {
         />
         <StatCard
           label={i('attendanceRate')}
-          metric={`${summary.pct.toFixed(1)}%`}
+          metric={summary.pct === null ? '—' : summary.pct.toFixed(1) + '%'}
           icon={<span className="material-symbols-outlined text-[22px]">query_stats</span>}
           trendDirection={summary.pct >= 75 ? 'up' : 'down'}
           delay={2}

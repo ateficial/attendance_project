@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 const [base, devtools, credentialsFile, csvFile] = process.argv.slice(2);
 assert.match(base || '', /^http:\/\/127\.0\.0\.1(?::\d+)?$/);
@@ -60,6 +61,56 @@ async function evaluate(expression) {
   return result.value;
 }
 
+async function signIn(role, account) {
+  assert.match(account.identity, /@example\.invalid$/);
+  await until(() => evaluate("location.pathname === '/login' && Boolean(document.querySelector('#email'))"), 'Show sign-in form');
+  await evaluate(`Array.from(document.querySelectorAll('[aria-pressed]')).find(e => e.textContent.includes(${JSON.stringify(role)})).click()`);
+  await evaluate(`(() => {
+    const set = (name, value) => {
+      const input = document.querySelector(name);
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    set('#email', ${JSON.stringify(account.identity)});
+    set('#password', ${JSON.stringify(account.password)});
+  })()`);
+  await evaluate("document.querySelector('form button[type=submit]').click()");
+}
+
+async function checkPages(role, routes) {
+  for (const route of routes) {
+    const path = '/' + role + route;
+    await until(() => evaluate(`Boolean(document.querySelector('aside a[href="${path}"]'))`), 'Open ' + role + ' navigation');
+    await evaluate(`document.querySelector('aside a[href="${path}"]').click()`);
+    await until(() => evaluate(`location.pathname === '${path}' &&
+      Boolean(document.querySelector('main')?.innerText.trim()) &&
+      !document.querySelector('main > p[role=status]') &&
+      !document.querySelector('main [aria-label="Loading content"]')`), 'Render ' + path);
+    await wait(200);
+    assert.equal(await evaluate("document.querySelector('main [role=alert]')?.innerText || ''"), '', path);
+    assert.equal(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), true, path);
+    if (path === '/admin/reports') {
+      const folder = dirname(credentialsFile);
+      await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: folder });
+      for (const [label, extension, signature] of [['Excel', '.xlsx', 'PK'], ['PDF', '.pdf', '%PDF-']]) {
+        const selector = 'button[aria-label="Export session reports as ' + label + '"]:not(:disabled)';
+        await until(() => evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`), 'Enable ' + label);
+        await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+        await until(() => {
+          const name = readdirSync(folder).find(file => file.startsWith('admin-session-reports-') && file.endsWith(extension));
+          return name && readFileSync(join(folder, name)).toString('ascii', 0, signature.length) === signature;
+        }, 'Download ' + label + ' session report');
+      }
+      console.log('PASS Excel and PDF downloads from session reports');
+    }
+    if (path === '/professor/schedule' || path === '/student/courses' || path === '/ta/subjects') {
+      await until(() => evaluate("document.querySelector('main')?.innerText.includes('Gateway fixture')"), 'Published class on ' + path);
+    }
+  }
+  await evaluate("document.querySelector('aside .campus-account button').click()");
+  await until(() => evaluate("location.pathname === '/login'"), 'Sign out ' + role);
+}
+
 try {
   await send('Network.enable');
   await send('Network.setBlockedURLs', { urls: ['*://fonts.googleapis.com/*', '*://fonts.gstatic.com/*'] });
@@ -73,17 +124,7 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('[aria-pressed]').length"), 4);
   assert.equal(await evaluate("document.documentElement.scrollWidth <= window.innerWidth"), true);
   assert.equal(await evaluate("document.querySelector('#remember-session').checked"), false);
-  await evaluate("Array.from(document.querySelectorAll('[aria-pressed]')).find(e => e.textContent.includes('Admin')).click()");
-  await evaluate(`(() => {
-    const set = (name, value) => {
-      const input = document.querySelector(name);
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
-      input.dispatchEvent(new Event('input', {bubbles: true}));
-    };
-    set('#email', ${JSON.stringify(fixture.identity)});
-    set('#password', ${JSON.stringify(fixture.password)});
-  })()`);
-  await evaluate("document.querySelector('form button[type=submit]').click()");
+  await signIn('Admin', fixture);
   await until(() => evaluate("location.pathname === '/admin/schedule' && Boolean(document.querySelector('input[type=file]'))"), 'Sign in to intended admin URL');
   const jar = await send('Network.getCookies', { urls: [base] });
   const session = jar.cookies.find((entry) => entry.name === '__Host-attendance');
@@ -99,6 +140,11 @@ try {
     const { nodeId } = await send('DOM.querySelector', { nodeId: root.nodeId, selector: 'input[type=file]' });
     await send('DOM.setFileInputFiles', { files: [csvFile], nodeId });
     await until(() => evaluate("document.body.innerText.includes('Imported 1 schedule entries')"), 'Import the timetable CSV');
+    await evaluate("Array.from(document.querySelectorAll('button')).find(e => e.textContent.trim() === 'Edit').click()");
+    await until(() => evaluate("Boolean(document.querySelector('dialog[open] [aria-label=\"Set start time\"]'))"), 'Open timetable dialog');
+    await send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await until(() => evaluate("!document.querySelector('dialog[open]')"), 'Dismiss timetable dialog with Escape');
     await evaluate("Array.from(document.querySelectorAll('button')).find(e => /save draft/i.test(e.textContent)).click()");
     await until(() => evaluate("Array.from(document.querySelectorAll('button')).some(e => /^Publish$/i.test(e.textContent.trim()) && !e.disabled)"),
       'Enable publication only after draft save');
@@ -106,6 +152,18 @@ try {
     await until(() => evaluate("document.body.innerText.includes('published successfully')"), 'Publish the imported timetable');
   }
 
+  if (fixture.roles && csvFile) {
+    await send('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await checkPages('admin', ['', '/rooms', '/users', '/reports', '/settings']);
+    await signIn('Professor', fixture.roles.professor);
+    await checkPages('professor', ['', '/courses', '/attendance', '/analytics', '/schedule', '/settings']);
+    await signIn('Student', fixture.roles.student);
+    await checkPages('student', ['', '/courses', '/history', '/warnings', '/profile']);
+    await signIn('Teaching assistant', fixture.roles.ta);
+    await checkPages('ta', ['', '/subjects', '/attendance', '/reports', '/profile']);
+    console.log('PASS all four role dashboards, navigation, published Saturday class and sign-out');
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  }
   await send('Page.navigate', { url: base + '/forgot-password' });
   await until(() => evaluate("Boolean(document.querySelector('input[type=email]'))"), 'Open password recovery directly');
   await evaluate("document.querySelector('button[lang=ar]').click()");

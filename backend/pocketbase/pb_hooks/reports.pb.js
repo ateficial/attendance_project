@@ -306,8 +306,8 @@ routerAdd("GET", "/api/custom/student-warnings", (c) => {
         return c.json(404, { status: "error", code: "STUDENT_NOT_FOUND", message: "Student not found" });
     }
 
-    const registeredCourses = student.get("registered_courses");
-    let courseIds = Array.isArray(registeredCourses) ? registeredCourses.filter(Boolean) : [];
+    const domain = require(__hooks + "/attendance-domain.js");
+    let courseIds = Array.from(domain.enrollments(student));
 
     if (courseIds.length === 0) {
         const attendanceRows = $app.findRecordsByFilter(
@@ -388,12 +388,13 @@ routerAdd("GET", "/api/custom/student-warnings", (c) => {
             else if (percentage >= 50) { nextThreshold = 50; nextLabel = "critical (50%)"; }
             else { nextThreshold = 0; nextLabel = "denied"; }
 
-            const maxAbsences = Math.floor(totalSessions * (1 - nextThreshold / 100));
-            const currentAbsences = absent;
-            const absencesLeft = Math.max(0, maxAbsences - currentAbsences);
+            // Each future absence increases the number of required sessions as well.
+            const absencesLeft = nextThreshold
+                ? Math.max(0, Math.floor(attendedSessions * 100 / nextThreshold) - totalSessions)
+                : 0;
 
             warnings.push({
-                subject_code: subject.getString("code"),
+                subject_code: subject.getString("subject_code") || subject.getString("code"),
                 subject_name: subject.getString("name_en"),
                 subject_name_ar: subject.getString("name_ar"),
                 attendance_percentage: percentage,

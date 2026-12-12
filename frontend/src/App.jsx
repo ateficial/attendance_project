@@ -1,51 +1,41 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { useEffect } from 'react';
+import { lazy } from 'react';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { Toaster } from 'react-hot-toast';
-import { setupChartDefaults } from './lib/chartDefaults';
 
 // Pages
 import Login from './pages/Login';
 import PasswordReset from './pages/PasswordReset';
 
-// Professor
 import ProfessorLayout from './pages/professor/ProfessorLayout';
-import ProfOverview from './pages/professor/Overview';
-import ProfCourses from './pages/professor/Courses';
-import ProfAttendance from './pages/professor/Attendance';
-import ProfAnalytics from './pages/professor/Analytics';
-import ProfSchedule from './pages/professor/Schedule';
-import ProfSettings from './pages/professor/Settings';
-
-// Student
 import StudentLayout from './pages/student/StudentLayout';
-import StudentOverview from './pages/student/Overview';
-import StudentCourses from './pages/student/Courses';
-import StudentHistory from './pages/student/History';
-import StudentWarnings from './pages/student/Warnings';
-import StudentProfile from './pages/student/Profile';
-
 import AdminLayout from './pages/admin/AdminLayout';
-import AdminOverview from './pages/admin/Overview';
-import AdminSchedule from './pages/admin/Schedule';
-import AdminRooms from './pages/admin/Rooms';
-import AdminUsers from './pages/admin/Users';
-import AdminSettings from './pages/admin/Settings';
-import AdminReports from './pages/admin/Reports';
-
-// Teaching Assistant
 import TALayout from './pages/ta/TALayout';
-import TAOverview from './pages/ta/TAOverview';
-import TASubjects from './pages/ta/TASubjects';
-import TAAttendance from './pages/ta/TAAttendance';
-import TAReports from './pages/ta/TAReports';
-import TAProfile from './pages/ta/TAProfile';
+
+const ProfOverview = lazy(() => import('./pages/professor/Overview'));
+const ProfCourses = lazy(() => import('./pages/professor/Courses'));
+const ProfAttendance = lazy(() => import('./pages/professor/Attendance'));
+const ProfAnalytics = lazy(() => import('./pages/professor/Analytics'));
+const ProfSchedule = lazy(() => import('./pages/professor/Schedule'));
+const ProfSettings = lazy(() => import('./pages/professor/Settings'));
+const StudentOverview = lazy(() => import('./pages/student/Overview'));
+const StudentCourses = lazy(() => import('./pages/student/Courses'));
+const StudentHistory = lazy(() => import('./pages/student/History'));
+const StudentWarnings = lazy(() => import('./pages/student/Warnings'));
+const StudentProfile = lazy(() => import('./pages/student/Profile'));
+const AdminOverview = lazy(() => import('./pages/admin/Overview'));
+const AdminSchedule = lazy(() => import('./pages/admin/Schedule'));
+const AdminRooms = lazy(() => import('./pages/admin/Rooms'));
+const AdminUsers = lazy(() => import('./pages/admin/Users'));
+const AdminSettings = lazy(() => import('./pages/admin/Settings'));
+const AdminReports = lazy(() => import('./pages/admin/Reports'));
+const TAOverview = lazy(() => import('./pages/ta/TAOverview'));
+const TASubjects = lazy(() => import('./pages/ta/TASubjects'));
+const TAAttendance = lazy(() => import('./pages/ta/TAAttendance'));
+const TAReports = lazy(() => import('./pages/ta/TAReports'));
+const TAProfile = lazy(() => import('./pages/ta/TAProfile'));
 
 export default function App() {
-  useEffect(() => {
-    setupChartDefaults();
-  }, []);
-
   return (
     <AuthProvider>
       <BrowserRouter>

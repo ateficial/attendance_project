@@ -38,10 +38,6 @@ function staffForSchedule(app, schedule) {
     ].filter(Boolean);
 }
 
-function enrollments(student) {
-    return new Set(d.list(student.get("registered_courses")).concat(d.list(student.get("enrolled_subjects"))));
-}
-
 function studentIsActive(student) {
     const blocked = ["inactive", "graduated", "suspended", "disabled"];
     return !blocked.includes(student.getString("enrollment_status").trim().toLowerCase()) &&
@@ -63,7 +59,7 @@ function buildRoster(app, schedule) {
     }
     const roster = [];
     for (const student of candidates.values()) {
-        if (!studentIsActive(student) || !enrollments(student).has(subject)) continue;
+        if (!studentIsActive(student) || !d.enrollments(student).has(subject)) continue;
         if (!groupId && section) {
             const group = readRecord(app, "groups", student.getString("group_id"));
             if (group?.getString("section_number") !== section) continue;
@@ -265,7 +261,7 @@ function checkIn(app, session, input, now) {
     const schedule = app.findRecordById("schedules", session.getString("schedule_id"));
     const subject = schedule.getString("subject_id");
     if (!rosterFor(app, session).includes(student.id)) {
-        return enrollments(student).has(subject)
+        return d.enrollments(student).has(subject)
             ? reject(403, "WRONG_GROUP", "Student is outside this roster")
             : reject(403, "NOT_ENROLLED", "Student is not enrolled");
     }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { calendarCells, currentMonth, shiftMonth } from '../../lib/studentAttendance';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
@@ -12,6 +13,7 @@ import Skeleton from '../../components/ui/Skeleton';
 import ErrorBanner from '../../components/ui/ErrorBanner';
 import StatCard from '../../components/ui/StatCard';
 
+const timeZone = 'Africa/Cairo';
 const WEEK_DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 function warningVariant(level) {
@@ -25,6 +27,7 @@ function warningVariant(level) {
 function statusColor(status) {
   if (status === 'present') return 'bg-[var(--color-success)] text-white';
   if (status === 'late') return 'bg-[var(--color-warning)] text-white';
+  if (status === 'excused') return 'bg-blue-100 text-blue-900';
   if (status === 'absent') return 'bg-[var(--color-danger)] text-white';
   return 'bg-[var(--color-surface-2)] text-[var(--color-text-muted)]';
 }
@@ -35,7 +38,7 @@ export default function Overview() {
   const [dashboard, setDashboard] = useState(null);
   const [warningSnapshot, setWarningSnapshot] = useState({ warnings: [], overall_status: 'ok', warnings_count: 0 });
   const [historyRows, setHistoryRows] = useState([]);
-  const [monthDate, setMonthDate] = useState(new Date());
+  const [monthDate, setMonthDate] = useState(currentMonth);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -44,8 +47,7 @@ export default function Overview() {
   }, [user?.id]);
 
   const pulse = useRealtimePulse(() => {
-    if (!user?.id) return;
-    loadDashboard();
+    return loadDashboard();
   }, { enabled: Boolean(user?.id), interval: 25000 });
 
   async function loadDashboard() {
@@ -60,8 +62,10 @@ export default function Overview() {
       setWarningSnapshot(warnings);
       setHistoryRows(Array.isArray(history) ? history : []);
       setError('');
+      return true;
     } catch (e) {
       setError('Failed to load student dashboard');
+      return false;
     } finally {
       setLoading(false);
     }
@@ -69,36 +73,14 @@ export default function Overview() {
 
   const recentRows = useMemo(() => historyRows.slice(0, 10), [historyRows]);
 
-  const calendarStatusMap = useMemo(() => {
-    const map = new Map();
-    const rows = Array.isArray(dashboard?.calendar_data) ? dashboard.calendar_data : [];
-    for (const row of rows) {
-      map.set(row.date, row.status || 'no_session');
-    }
-    return map;
-  }, [dashboard]);
-
-  const monthGrid = useMemo(() => {
-    const firstDay = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
-    const startWeekday = firstDay.getDay();
-    const daysInMonth = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate();
-
-    const cells = [];
-    for (let i = 0; i < startWeekday; i += 1) cells.push(null);
-    for (let day = 1; day <= daysInMonth; day += 1) {
-      const isoDate = new Date(monthDate.getFullYear(), monthDate.getMonth(), day).toISOString().slice(0, 10);
-      cells.push({ day, date: isoDate, status: calendarStatusMap.get(isoDate) || 'no_session' });
-    }
-    while (cells.length % 7 !== 0) cells.push(null);
-    return cells;
-  }, [monthDate, calendarStatusMap]);
+  const monthGrid = useMemo(() => calendarCells(monthDate, dashboard?.calendar_data), [monthDate, dashboard]);
 
   function exportHistoryPdf() {
     const rows = historyRows.map((row) => ({
       subject: row.subject?.name_en || row.subject?.name_ar || 'Unknown Subject',
       code: row.subject?.code || '',
-      date: row.check_in_time ? new Date(row.check_in_time).toLocaleDateString() : '',
-      time: row.check_in_time ? new Date(row.check_in_time).toLocaleTimeString() : '',
+      date: row.check_in_time ? new Date(row.check_in_time).toLocaleDateString(undefined, { timeZone }) : '',
+      time: row.check_in_time ? new Date(row.check_in_time).toLocaleTimeString(undefined, { timeZone }) : '',
       status: row.status || '',
     }));
 
@@ -135,7 +117,7 @@ export default function Overview() {
 
   const overallPct = Number(dashboard?.overall_attendance_pct || 0);
   const warningCount = Number(warningSnapshot?.warnings_count || 0);
-  const warningLevel = dashboard?.warning_status?.level || warningSnapshot?.overall_status || 'ok';
+  const warningLevel = warningSnapshot.overall_status === 'good' ? 'ok' : warningSnapshot.overall_status;
   const subjectsBreakdown = Array.isArray(dashboard?.subjects_breakdown) ? dashboard.subjects_breakdown : [];
   const liveLabel = pulse.isLive ? 'LIVE' : pulse.isPolling ? 'POLLING' : 'OFFLINE';
   const liveClasses = pulse.isLive
@@ -168,12 +150,6 @@ export default function Overview() {
           >
             View details
           </button>
-        </Card>
-      ) : null}
-
-      {pulse.isPolling ? (
-        <Card variant="bordered" className="border-blue-200 bg-blue-50 px-4 py-3 text-[var(--text-sm)] text-blue-700">
-          POLLING MODE ACTIVE - Attendance window open
         </Card>
       ) : null}
 
@@ -217,19 +193,19 @@ export default function Overview() {
               <Button
                 type="button"
                 aria-label="Previous month"
-                onClick={() => setMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))}
+                onClick={() => setMonthDate((prev) => shiftMonth(prev, -1))}
                 variant="ghost"
                 size="sm"
               >
                 <span className="material-symbols-outlined text-base">chevron_left</span>
               </Button>
               <span className="font-medium text-[var(--color-text-primary)]">
-                {monthDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}
+                {monthDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' })}
               </span>
               <Button
                 type="button"
                 aria-label="Next month"
-                onClick={() => setMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))}
+                onClick={() => setMonthDate((prev) => shiftMonth(prev, 1))}
                 variant="ghost"
                 size="sm"
               >
@@ -246,7 +222,7 @@ export default function Overview() {
               {monthGrid.map((cell, index) => (
                 <div key={index} className="flex aspect-square items-center justify-center rounded-[var(--radius-md)] border border-[var(--color-border)] text-xs">
                   {cell ? (
-                    <span className={`inline-flex h-7 w-7 items-center justify-center rounded-full ${statusColor(cell.status)}`}>
+                    <span aria-label={cell.date + ' ' + cell.status.replace('_', ' ')} className={`inline-flex h-7 w-7 items-center justify-center rounded-full ${statusColor(cell.status)}`}>
                       {cell.day}
                     </span>
                   ) : null}
@@ -258,6 +234,7 @@ export default function Overview() {
               <Badge variant="present" showDot={false}>Present</Badge>
               <Badge variant="late" showDot={false}>Late</Badge>
               <Badge variant="absent" showDot={false}>Absent</Badge>
+              <Badge variant="info" showDot={false}>Excused</Badge>
               <Badge variant="neutral" showDot={false}>No Session</Badge>
             </div>
           </CardBody>
@@ -279,7 +256,7 @@ export default function Overview() {
                   <div>
                     <p className="text-[var(--text-sm)] font-medium text-[var(--color-text-primary)]">{row.subject?.name_en || row.subject?.name_ar || 'Unknown Subject'}</p>
                     <p className="text-[11px] text-[var(--color-text-secondary)]">
-                      {row.check_in_time ? new Date(row.check_in_time).toLocaleString() : '-'}
+                      {row.check_in_time ? new Date(row.check_in_time).toLocaleString(undefined, { timeZone }) : '-'}
                     </p>
                   </div>
                   <Badge variant={variant}>{row.status || 'Unknown'}</Badge>

@@ -1,8 +1,28 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { Component, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import Button from '../ui/Button';
 import Icon from '../ui/Icon';
+
+class PageBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div>
+        <p className="campus-feedback" role="alert">{this.props.message}</p>
+        <button type="button" className="campus-text-link mt-3" onClick={() => window.location.reload()}>
+          {this.props.retryLabel}
+        </button>
+      </div>
+    );
+  }
+}
 
 function matchLabel(pathname, links) {
   const route = links.find((link) => link.end ? pathname === link.to
@@ -191,7 +211,11 @@ export default function RoleLayoutShell({
         </header>
 
         <main id="main-content" ref={main} tabIndex={-1} className="campus-main">
-          <div key={pathname}>{children}</div>
+          <PageBoundary key={pathname} retryLabel={i('tryAgain')} message={i('pageLoadError')}>
+            <Suspense fallback={<p role="status">{i('loadingAccount')}</p>}>
+              {children}
+            </Suspense>
+          </PageBoundary>
         </main>
       </div>
     </div>
